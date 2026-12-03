@@ -4,9 +4,11 @@ A clean, Things/Todoist-style sidebar for tasks managed by the
 [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin.
 
 - Switchable views (Today, Upcoming, Anytime, Logbook by default), each defined by a normal Tasks query.
-- Things-style date groups (Overdue, Today, Tomorrow, weekdays, months), or group by note, heading, priority or tag.
+- Things-style dates: **Today** is what's scheduled or due by today; a start date only means "not before", so it hides a task until then but doesn't pull it into Today.
+- Date groups (Overdue, Today, Tomorrow, weekdays, months), or group by note, heading, priority or tag.
 - Click the circle to complete (click again within the delay to undo). Recurring tasks, done dates and custom statuses all go through Tasks itself.
 - Click a task to open its note at that line (Ctrl/Cmd-click for a new tab). Double-click or right-click → **Edit task…** opens Tasks' own edit dialog.
+- Right-click a task to set any status from your Tasks settings (Todo, In Progress, Cancelled, custom ones). When Tasks' own toggle reaches that status it is used, so completing a recurring task creates the next one; other changes follow Tasks' rules for done and cancelled dates.
 - **+** opens Tasks' create dialog and adds the task to your inbox note.
 
 Requires **Tasks 8.7.0+** (for its `queryTasks` API) and Obsidian 1.13.1+.
@@ -44,7 +46,7 @@ All contact with Tasks lives in [`src/tasksAdapter.ts`](src/tasksAdapter.ts):
 |---|---|---|
 | `apiV1.queryTasks`, `executeToggleTaskDoneCommand`, `editTaskLineModal`, `createTaskLineModal` | Public Tasks API | Sidebar shows a clear message instead of crashing |
 | `obsidian-tasks-plugin:cache-update` event | Internal to Tasks | Falls back to Obsidian's file-change events (refresh is ~1s slower) |
-| Tasks' saved `globalFilter` setting | Internal to Tasks | The global-filter tag just shows up as a chip |
+| Tasks' saved settings (global filter, statuses, task format, done/cancelled date options) | Internal to Tasks | Defaults are used: the global-filter tag shows as a chip, and the status menu offers Todo, Done, In Progress and Cancelled |
 
 Task objects from Tasks are copied into our own `TaskItem` shape in one function (`normalizeTask`), so a
 change to Tasks' task objects is fixed in one place. Writes to notes go through `vault.process` and only

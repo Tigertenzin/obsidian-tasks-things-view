@@ -33,21 +33,26 @@ export const DEFAULT_VIEWS: ViewConfig[] = [
         id: 'today',
         name: 'Today',
         icon: 'star',
-        query: 'not done\nhappens before tomorrow\nsort by priority\nsort by happens',
+        // Things-style Today: planned for today (scheduled) or due by today.
+        // A start date alone only means "available from", so it doesn't count.
+        query: 'not done\n(scheduled before tomorrow) OR (due before tomorrow)\nsort by priority\nsort by due',
         groupBy: 'note',
     },
     {
         id: 'upcoming',
         name: 'Upcoming',
         icon: 'calendar-days',
-        query: 'not done\nhappens after today\nsort by happens\nsort by priority',
+        // Everything with a future date that isn't already in Today.
+        query:
+            'not done\n(scheduled after today) OR (due after today) OR (start after today)\n(no scheduled date) OR (scheduled after today)\n(no due date) OR (due after today)\nsort by priority',
         groupBy: 'date',
     },
     {
         id: 'anytime',
         name: 'Anytime',
         icon: 'layers',
-        query: 'not done\nno happens date\nsort by priority',
+        // Available now, with no date planned.
+        query: 'not done\nno scheduled date\nno due date\n(no start date) OR (start before tomorrow)\nsort by priority',
         groupBy: 'note',
     },
     {
@@ -58,6 +63,28 @@ export const DEFAULT_VIEWS: ViewConfig[] = [
         groupBy: 'doneDate',
     },
 ];
+
+/**
+ * Earlier default queries, by view id. A saved view still using one of these
+ * unchanged is upgraded to the current default; edited views are left alone.
+ */
+export const PREVIOUS_DEFAULT_QUERIES: Record<string, string[]> = {
+    today: ['not done\nhappens before tomorrow\nsort by priority\nsort by happens'],
+    upcoming: ['not done\nhappens after today\nsort by happens\nsort by priority'],
+    anytime: ['not done\nno happens date\nsort by priority'],
+};
+
+export function upgradeDefaultQueries(views: ViewConfig[]): boolean {
+    let changed = false;
+    for (const view of views) {
+        const current = DEFAULT_VIEWS.find((d) => d.id === view.id);
+        if (current && PREVIOUS_DEFAULT_QUERIES[view.id]?.includes(view.query)) {
+            view.query = current.query;
+            changed = true;
+        }
+    }
+    return changed;
+}
 
 export const DEFAULT_SETTINGS: ThingsViewSettings = {
     views: DEFAULT_VIEWS,

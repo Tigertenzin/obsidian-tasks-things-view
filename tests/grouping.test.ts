@@ -82,3 +82,14 @@ describe('normalize Tasks objects', () => {
         expect(normalizeTask({ nope: true })).toBeNull();
     });
 });
+
+describe('when date (Today/Upcoming placement)', () => {
+    it('an early start date does not make a task due today', () => {
+        const t = task({ start: moment('2026-11-20'), due: moment('2026-12-10') });
+        expect(groupTasks([t], 'date', today)[0].title).toBe('December');
+    });
+    it('scheduled wins over a later due date', () => {
+        const t = task({ scheduled: moment('2026-12-03'), due: moment('2026-12-10') });
+        expect(groupTasks([t], 'date', today)[0].title).toBe('Today');
+    });
+});

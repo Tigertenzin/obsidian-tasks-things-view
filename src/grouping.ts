@@ -29,11 +29,15 @@ export interface TaskGroup {
 
 const PRIORITY_TITLES = ['Highest priority', 'High priority', 'Medium priority', 'Normal', 'Low priority', 'Lowest priority'];
 
-/** Same rule as Tasks' "happens" date: earliest of start, scheduled, due. */
-export function happensDate(task: TaskItem): Moment | null {
-    const dates = [task.start, task.scheduled, task.due].filter((d): d is Moment => d !== null);
-    if (!dates.length) return null;
-    return dates.reduce((a, b) => (b.isBefore(a) ? b : a));
+/**
+ * The date a task is planned for, Things-style: the earlier of its scheduled
+ * and due dates. A start date ("not before") is only used when there is
+ * neither, so an early start date doesn't pull a task into Today.
+ */
+export function whenDate(task: TaskItem): Moment | null {
+    const planned = [task.scheduled, task.due].filter((d): d is Moment => d !== null);
+    if (planned.length) return planned.reduce((a, b) => (b.isBefore(a) ? b : a));
+    return task.start;
 }
 
 export function noteName(path: string): string {
@@ -89,7 +93,7 @@ function groupKey(
         }
         case 'date':
         default:
-            return dateBucket(happensDate(task), today);
+            return dateBucket(whenDate(task), today);
     }
 }
 

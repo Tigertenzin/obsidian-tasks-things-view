@@ -1,6 +1,6 @@
 {
   "name": "obsidian-tasks-things-view",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A clean, Things-style sidebar for tasks managed by the Obsidian Tasks plugin.",
   "main": "main.js",
   "type": "module",

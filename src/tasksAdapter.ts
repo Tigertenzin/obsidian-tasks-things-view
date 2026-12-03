@@ -13,10 +13,13 @@
  *   apiV1.createTaskLineModal()           public API
  *   'obsidian-tasks-plugin:cache-update'  INTERNAL event, optional; we also
  *                                         fall back to Obsidian's own events
- *   tasksPlugin.loadData().globalFilter   Tasks' saved settings (read-only),
- *                                         optional, only used to hide a tag
+ *   tasksPlugin.loadData()                Tasks' saved settings (read-only):
+ *                                         global filter, statuses, task format,
+ *                                         done/cancelled date options. Optional;
+ *                                         every value has a default.
  */
 import type { App, EventRef, Events, moment } from 'obsidian';
+import { statusesFromSettings, type StatusOption } from './statusChange';
 
 export const TASKS_PLUGIN_ID = 'obsidian-tasks-plugin';
 export const MIN_TASKS_VERSION = '8.7.0';
@@ -42,6 +45,14 @@ export interface TaskItem {
     done: moment.Moment | null;
     recurrence: string;
     tags: string[];
+}
+
+export interface TasksSettingsSnapshot {
+    globalFilter: string;
+    statuses: StatusOption[];
+    taskFormat: string;
+    setDoneDate: boolean;
+    setCancelledDate: boolean;
 }
 
 export type Availability = { ok: true; version: string } | { ok: false; reason: string };
@@ -132,14 +143,24 @@ export class TasksAdapter {
         return typeof result === 'string' ? result : '';
     }
 
-    /** Tasks' global filter (e.g. "#task"), or '' if unknown. */
-    async globalFilter(): Promise<string> {
+    /**
+     * The few Tasks settings we need, read from its saved settings file.
+     * Internal to Tasks, so every value has a safe default.
+     */
+    async settings(): Promise<TasksSettingsSnapshot> {
+        let data: any = null;
         try {
-            const data = await this.plugin?.loadData?.();
-            return typeof data?.globalFilter === 'string' ? data.globalFilter.trim() : '';
+            data = await this.plugin?.loadData?.();
         } catch {
-            return '';
+            data = null;
         }
+        return {
+            globalFilter: typeof data?.globalFilter === 'string' ? data.globalFilter.trim() : '',
+            statuses: statusesFromSettings(data?.statusSettings),
+            taskFormat: typeof data?.taskFormat === 'string' ? data.taskFormat : 'tasksPluginEmoji',
+            setDoneDate: data?.setDoneDate !== false,
+            setCancelledDate: data?.setCancelledDate !== false,
+        };
     }
 
     /** Subscribes to Tasks' cache-update event. Internal to Tasks, so optional. */
