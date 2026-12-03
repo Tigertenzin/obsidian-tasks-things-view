@@ -226,20 +226,30 @@ export class ThingsView extends ItemView {
             meta.createSpan({ cls: 'ttv-chip ttv-chip-date', text: shortDateLabel(task.done, today) });
             return;
         }
-        // Prefer the deadline (due); otherwise scheduled, otherwise start.
-        const [date, icon, label] = task.due
-            ? [task.due, 'flag', 'Due']
-            : task.scheduled
-              ? [task.scheduled, 'calendar', 'Scheduled']
-              : task.start
-                ? [task.start, 'play', 'Starts']
-                : [null, '', ''];
-        if (!date) return;
+        // Scheduled (when you plan to do it), due (deadline), and a start
+        // date only while it is still in the future ("not before").
+        if (task.scheduled) this.dateChip(meta, task.scheduled, 'calendar', 'Scheduled', today, false);
+        if (task.due) this.dateChip(meta, task.due, 'flag', 'Due', today, true);
+        if (task.start && task.start.isAfter(today, 'day')) {
+            this.dateChip(meta, task.start, 'play', 'Starts', today, false, 'Starts ');
+        }
+    }
+
+    private dateChip(
+        meta: HTMLElement,
+        date: moment.Moment,
+        icon: string,
+        label: string,
+        today: moment.Moment,
+        isDeadline: boolean,
+        prefix = '',
+    ): void {
         const chip = meta.createSpan({ cls: 'ttv-chip ttv-chip-date' });
-        if (task.due && isOverdue(task.due, today)) chip.addClass('is-overdue');
+        if (isDeadline) chip.addClass('is-deadline');
+        if (isDeadline && isOverdue(date, today)) chip.addClass('is-overdue');
         else if (date.isSame(today, 'day')) chip.addClass('is-today');
         setIcon(chip.createSpan({ cls: 'ttv-chip-glyph' }), icon);
-        chip.createSpan({ text: shortDateLabel(date, today) });
+        chip.createSpan({ text: prefix + shortDateLabel(date, today) });
         setTooltip(chip, `${label} ${date.format('dddd, MMMM D, YYYY')}`);
     }
 
@@ -291,15 +301,19 @@ export class ThingsView extends ItemView {
                 .setIcon('pencil')
                 .onClick(() => this.plugin.editTask(task)),
         );
-        menu.addItem((i) =>
-            i
-                .setTitle(task.statusType === 'DONE' ? 'Mark not done' : 'Complete')
-                .setIcon('check')
-                .onClick(async () => {
-                    await this.plugin.toggleTask(task);
-                    this.plugin.requestRefresh(1500);
-                }),
-        );
+        menu.addSeparator();
+        for (const status of this.plugin.tasksSettings.statuses) {
+            const current = status.symbol === task.statusSymbol;
+            menu.addItem((i) =>
+                i
+                    .setTitle(`${status.name}  [${status.symbol}]`)
+                    .setIcon(STATUS_ICONS[status.type] ?? 'circle')
+                    .setChecked(current)
+                    .onClick(() => {
+                        if (!current) void this.plugin.setStatus(task, status);
+                    }),
+            );
+        }
         menu.addSeparator();
         menu.addItem((i) =>
             i
@@ -316,6 +330,15 @@ export class ThingsView extends ItemView {
         menu.showAtMouseEvent(e);
     }
 }
+
+const STATUS_ICONS: Record<string, string> = {
+    TODO: 'circle',
+    DONE: 'circle-check',
+    IN_PROGRESS: 'circle-dot',
+    CANCELLED: 'circle-slash',
+    ON_HOLD: 'circle-pause',
+    NON_TASK: 'circle-off',
+};
 
 const PRIORITY_CHIPS: Record<number, { icon: string; label: string; tone: string } | undefined> = {
     0: { icon: 'chevrons-up', label: 'Highest priority', tone: 'high' },

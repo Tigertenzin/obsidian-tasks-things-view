@@ -1,15 +1,23 @@
 import { normalizePath, Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import { TasksAdapter } from './tasksAdapter';
 import { appendTaskLine, replaceTaskLine } from './lineWriter';
-import { DEFAULT_SETTINGS, DEFAULT_VIEWS, ThingsViewSettingTab, type ThingsViewSettings } from './settings';
+import { DEFAULT_SETTINGS, DEFAULT_VIEWS, ThingsViewSettingTab, upgradeDefaultQueries, type ThingsViewSettings } from './settings';
 import { ThingsView, VIEW_TYPE } from './view';
 import { normalizeTag } from './grouping';
-import type { TaskItem } from './tasksAdapter';
+import { applyStatus, toggleReaches, DEFAULT_STATUSES, type StatusOption } from './statusChange';
+import type { TaskItem, TasksSettingsSnapshot } from './tasksAdapter';
 
 export default class ThingsViewPlugin extends Plugin {
     settings!: ThingsViewSettings;
     tasks!: TasksAdapter;
-    private globalFilterTag = '';
+    /** Last-read Tasks settings (global filter, statuses, date options). */
+    tasksSettings: TasksSettingsSnapshot = {
+        globalFilter: '',
+        statuses: DEFAULT_STATUSES,
+        taskFormat: 'tasksPluginEmoji',
+        setDoneDate: true,
+        setCancelledDate: true,
+    };
     private refreshTimer: number | null = null;
     private lastDay = '';
 
@@ -45,7 +53,7 @@ export default class ThingsViewPlugin extends Plugin {
         );
 
         this.app.workspace.onLayoutReady(async () => {
-            await this.loadGlobalFilter();
+            await this.loadTasksSettings();
             this.refreshViews();
         });
     }
@@ -61,6 +69,7 @@ export default class ThingsViewPlugin extends Plugin {
             this.settings.views = structuredClone(DEFAULT_VIEWS);
         } else {
             this.settings.views = structuredClone(this.settings.views);
+            if (upgradeDefaultQueries(this.settings.views)) await this.saveData(this.settings);
         }
     }
 
@@ -72,12 +81,12 @@ export default class ThingsViewPlugin extends Plugin {
     /** Tags never shown as chips: the Tasks global filter plus user-hidden tags. */
     hiddenTags(): string[] {
         const extra = this.settings.hiddenTags.split(',').map(normalizeTag).filter(Boolean);
-        if (this.settings.hideGlobalFilter && this.globalFilterTag.startsWith('#')) extra.push(this.globalFilterTag);
+        if (this.settings.hideGlobalFilter && this.tasksSettings.globalFilter.startsWith('#')) extra.push(this.tasksSettings.globalFilter);
         return extra;
     }
 
-    private async loadGlobalFilter(): Promise<void> {
-        this.globalFilterTag = await this.tasks.globalFilter();
+    private async loadTasksSettings(): Promise<void> {
+        this.tasksSettings = await this.tasks.settings();
     }
 
     async activateView(): Promise<void> {
@@ -102,7 +111,7 @@ export default class ThingsViewPlugin extends Plugin {
 
     refreshViews(): void {
         // Pick up a changed Tasks global filter without needing a restart.
-        void this.loadGlobalFilter().then(() => {
+        void this.loadTasksSettings().then(() => {
             for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
                 const view = leaf.view;
                 if (view instanceof ThingsView) view.render();
@@ -117,6 +126,40 @@ export default class ThingsViewPlugin extends Plugin {
             return await this.writeLine(task, replacement);
         } catch (e) {
             new Notice(`Could not complete task: ${e instanceof Error ? e.message : String(e)}`);
+            return false;
+        }
+    }
+
+    /**
+     * Sets any status (Todo, In Progress, Cancelled, custom…). Uses Tasks' own
+     * toggle when that reaches the chosen status (so recurrence works);
+     * otherwise changes the line following Tasks' rules.
+     */
+    async setStatus(task: TaskItem, to: StatusOption): Promise<boolean> {
+        if (to.symbol === task.statusSymbol) return true;
+        try {
+            const from: StatusOption = { symbol: task.statusSymbol, name: '', type: String(task.statusType) };
+            let replacement: string | null = null;
+            try {
+                const toggled = this.tasks.toggleDone(task.originalMarkdown, task.path);
+                if (toggleReaches(toggled, to)) replacement = toggled;
+            } catch {
+                // Fall through to our own change.
+            }
+            if (replacement === null) {
+                const t = this.tasksSettings;
+                replacement = applyStatus(task.originalMarkdown, from, to, {
+                    taskFormat: t.taskFormat,
+                    setDoneDate: t.setDoneDate,
+                    setCancelledDate: t.setCancelledDate,
+                    today: window.moment().format('YYYY-MM-DD'),
+                });
+            }
+            const ok = await this.writeLine(task, replacement);
+            if (ok) this.requestRefresh(1500);
+            return ok;
+        } catch (e) {
+            new Notice(`Could not change status: ${e instanceof Error ? e.message : String(e)}`);
             return false;
         }
     }
