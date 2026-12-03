@@ -3,7 +3,6 @@
 
 .ttv-root {
     --ttv-radius: 8px;
-    --ttv-check-size: 17px;
     --ttv-accent: var(--interactive-accent);
     --ttv-red: var(--color-red);
     --ttv-orange: var(--color-orange);
@@ -11,6 +10,8 @@
     --ttv-yellow: var(--color-yellow);
     --ttv-muted: var(--text-muted);
     --ttv-faint: var(--text-faint);
+    /* Interface font size, like the file explorer; follows Appearance settings and zoom. */
+    font-size: var(--nav-item-size, var(--font-ui-small));
     display: flex;
     flex-direction: column;
     padding: 0 !important;
@@ -97,7 +98,7 @@
     padding: 4px 2px 5px;
     border-bottom: 1px solid var(--background-modifier-border);
     color: var(--text-normal);
-    font-size: 0.82em;
+    font-size: var(--font-ui-smaller);
     font-weight: 600;
     cursor: pointer;
     user-select: none;
@@ -126,8 +127,10 @@
 }
 
 /* ---------- Task row ---------- */
-.ttv-task {
+.ttv-root .ttv-task {
     display: flex;
+    margin: 0;
+    list-style: none;
     align-items: flex-start;
     gap: 10px;
     padding: 6px 8px;
@@ -136,7 +139,7 @@
     transition: background-color 100ms, opacity 250ms, max-height 300ms ease, padding 300ms ease;
     max-height: 200px;
 }
-.ttv-task:hover { background: var(--background-modifier-hover); }
+.ttv-root .ttv-task:hover { background: var(--background-modifier-hover); }
 
 .ttv-content {
     flex: 1;
@@ -154,7 +157,7 @@
     align-items: center;
     gap: 3px 9px;
     margin-top: 2px;
-    font-size: 0.78em;
+    font-size: var(--font-ui-smaller);
     color: var(--ttv-muted);
 }
 .ttv-chip {
@@ -178,64 +181,33 @@
     color: var(--ttv-muted);
 }
 
-/* ---------- Checkbox ---------- */
-.ttv-check {
-    all: unset;
-    box-sizing: border-box;
+/* ---------- Checkbox ----------
+   The checkbox is Obsidian's own task checkbox (input.task-list-item-checkbox
+   with data-task), so the theme draws it, custom statuses included. We only
+   position it. */
+.ttv-root .markdown-rendered { font-size: inherit; line-height: inherit; padding: 0; }
+.ttv-root .ttv-task input.task-list-item-checkbox {
     flex-shrink: 0;
-    width: var(--ttv-check-size);
-    height: var(--ttv-check-size);
-    margin-top: 1px;
-    border: 1.5px solid var(--ttv-faint);
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    margin: calc((1.35em - var(--checkbox-size, 15px)) / 2) 0 0 0;
+    position: static;
     cursor: pointer;
-    transition: background-color 150ms, border-color 150ms, transform 120ms;
-}
-.ttv-check:hover { border-color: var(--ttv-accent); }
-.ttv-check:active { transform: scale(0.88); }
-.ttv-check:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
-.ttv-check-mark {
-    display: flex;
-    color: var(--text-on-accent);
-    opacity: 0;
-    transition: opacity 120ms;
-}
-.ttv-check-mark svg { width: 11px; height: 11px; stroke-width: 3.5; }
-.ttv-check:hover .ttv-check-mark { opacity: 0.35; color: var(--ttv-accent); }
-
-/* Priority: coloured ring, like Todoist. */
-.ttv-task[data-priority='0'] .ttv-check,
-.ttv-task[data-priority='1'] .ttv-check { border-color: var(--ttv-red); background: rgba(var(--color-red-rgb), 0.08); }
-.ttv-task[data-priority='2'] .ttv-check { border-color: var(--ttv-orange); background: rgba(var(--color-orange-rgb), 0.08); }
-.ttv-task[data-priority='4'] .ttv-check,
-.ttv-task[data-priority='5'] .ttv-check { border-color: var(--ttv-blue); }
-
-/* In progress: half-filled. */
-.ttv-task[data-status='in_progress'] .ttv-check {
-    background: linear-gradient(90deg, var(--ttv-accent) 50%, transparent 50%);
 }
 
-/* Completing (animated) and done. */
-.ttv-task.is-completing .ttv-check,
-.ttv-task.is-done .ttv-check {
-    background: var(--ttv-accent);
-    border-color: var(--ttv-accent);
-}
-.ttv-task.is-completing .ttv-check-mark,
-.ttv-task.is-done .ttv-check-mark { opacity: 1; color: var(--text-on-accent); }
+/* Done, and the short moment after checking before it is saved. */
 .ttv-task.is-completing .ttv-task-title,
 .ttv-task.is-done .ttv-task-title { color: var(--ttv-faint); }
 .ttv-task.is-cancelled .ttv-task-title { text-decoration: line-through; }
-.ttv-task.is-cancelled .ttv-check { background: var(--ttv-faint); border-color: var(--ttv-faint); }
-.ttv-task.is-completing .ttv-check { animation: ttv-pop 260ms ease; }
+.ttv-task.is-completing input.task-list-item-checkbox { animation: ttv-pop 260ms ease; }
 @keyframes ttv-pop {
     40% { transform: scale(1.2); }
     100% { transform: scale(1); }
 }
-.ttv-task.is-leaving {
+.ttv-chip-priority.is-high { color: var(--ttv-red); }
+.ttv-chip-priority.is-medium { color: var(--ttv-orange); }
+.ttv-chip-priority.is-low { color: var(--ttv-blue); }
+.ttv-chip-priority svg { width: 13px; height: 13px; stroke-width: 2.5; }
+
+.ttv-root .ttv-task.is-leaving {
     opacity: 0;
     max-height: 0;
     padding-top: 0;
