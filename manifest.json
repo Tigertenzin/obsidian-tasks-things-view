@@ -1,0 +1,10 @@
+{
+  "id": "obsidian-tasks-things-view",
+  "name": "Tasks Things View",
+  "version": "0.1.0",
+  "minAppVersion": "1.13.1",
+  "description": "A clean, Things-style sidebar for tasks managed by the Tasks plugin. Requires Tasks 8.7.0 or newer.",
+  "author": "Tigertenzin",
+  "isDesktopOnly": false,
+  "authorUrl": "https://github.com/Tigertenzin"
+}

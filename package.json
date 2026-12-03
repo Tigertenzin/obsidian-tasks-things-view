@@ -1,0 +1,22 @@
+{
+  "name": "obsidian-tasks-things-view",
+  "version": "0.1.0",
+  "description": "A clean, Things-style sidebar for tasks managed by the Obsidian Tasks plugin.",
+  "main": "main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "test": "vitest run",
+    "install-plugin": "node scripts/install-to-vault.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.25.12",
+    "obsidian": "^1.16.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}
