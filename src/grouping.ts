@@ -7,11 +7,12 @@ import type { TaskItem } from './tasksAdapter';
 
 type Moment = moment.Moment;
 
-export type GroupBy = 'none' | 'date' | 'note' | 'heading' | 'priority' | 'tag' | 'doneDate';
+export type GroupBy = 'none' | 'dueDate' | 'date' | 'note' | 'heading' | 'priority' | 'tag' | 'doneDate';
 
 export const GROUP_BY_LABELS: Record<GroupBy, string> = {
     none: 'No grouping',
-    date: 'Date (Overdue, Today, Tomorrow…)',
+    dueDate: 'Due date (Overdue, Today, Tomorrow…)',
+    date: 'Scheduled or due date, whichever is first',
     note: 'Note',
     heading: 'Note and heading',
     priority: 'Priority',
@@ -61,7 +62,7 @@ export function groupTasks(tasks: TaskItem[], groupBy: GroupBy, today: Moment): 
     }
     // Date-like groups sort by their order; others keep first-seen order.
     const list = [...groups.values()];
-    if (groupBy === 'date' || groupBy === 'priority' || groupBy === 'doneDate') {
+    if (groupBy === 'date' || groupBy === 'dueDate' || groupBy === 'priority' || groupBy === 'doneDate') {
         list.sort((a, b) => a.order - b.order);
     }
     return list.map(({ order: _order, ...g }) => g);
@@ -91,6 +92,8 @@ function groupKey(
             const day = d.clone().startOf('day');
             return { key: day.format('YYYY-MM-DD'), title: relativeDayTitle(day, today), order: -day.valueOf() };
         }
+        case 'dueDate':
+            return dateBucket(task.due, today);
         case 'date':
         default:
             return dateBucket(whenDate(task), today);

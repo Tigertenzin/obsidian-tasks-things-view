@@ -4,11 +4,11 @@ A clean, Things/Todoist-style sidebar for tasks managed by the
 [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin.
 
 - Switchable views (Today, Upcoming, Anytime, Logbook by default), each defined by a normal Tasks query.
-- Things-style dates: **Today** is what's scheduled or due by today; a start date only means "not before", so it hides a task until then but doesn't pull it into Today.
+- Default views: **Today** (scheduled or due by today), **Upcoming** (everything with a due date, grouped by due date), **Anytime** (no start or due date) and **Logbook** (done in the last two weeks).
 - Date groups (Overdue, Today, Tomorrow, weekdays, months), or group by note, heading, priority or tag.
 - Click the circle to complete (click again within the delay to undo). Recurring tasks, done dates and custom statuses all go through Tasks itself.
 - Click a task to open its note at that line (Ctrl/Cmd-click for a new tab). Double-click or right-click → **Edit task…** opens Tasks' own edit dialog.
-- Right-click a task to set any status from your Tasks settings (Todo, In Progress, Cancelled, custom ones). When Tasks' own toggle reaches that status it is used, so completing a recurring task creates the next one; other changes follow Tasks' rules for done and cancelled dates.
+- Right-click a task to set any status from your Tasks settings (Todo, In Progress, Cancelled, custom ones); choose which ones appear in this plugin's settings. When Tasks' own toggle reaches that status it is used, so completing a recurring task creates the next one; other changes follow Tasks' rules for done and cancelled dates.
 - **+** opens Tasks' create dialog and adds the task to your inbox note.
 
 Requires **Tasks 8.7.0+** (for its `queryTasks` API) and Obsidian 1.13.1+.
@@ -52,5 +52,6 @@ Task objects from Tasks are copied into our own `TaskItem` shape in one function
 change to Tasks' task objects is fixed in one place. Writes to notes go through `vault.process` and only
 replace a line that still matches what Tasks read; otherwise the change is refused with a notice.
 
-After updating Tasks or Obsidian, check the Tasks changelog for API changes, then run `npm test` and try
-the test vault.
+After updating Tasks or Obsidian, check the Tasks changelog for API changes, run `npm test`, run
+`scripts/check-default-queries.sh` (parses the default views' queries with Tasks' real query parser), and
+try the test vault.

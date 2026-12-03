@@ -65,6 +65,7 @@ export default class ThingsViewPlugin extends Plugin {
     async loadSettings(): Promise<void> {
         const saved = (await this.loadData()) as Partial<ThingsViewSettings> | null;
         this.settings = Object.assign({}, DEFAULT_SETTINGS, saved ?? {});
+        if (!Array.isArray(this.settings.hiddenStatuses)) this.settings.hiddenStatuses = [];
         if (!Array.isArray(this.settings.views) || !this.settings.views.length) {
             this.settings.views = structuredClone(DEFAULT_VIEWS);
         } else {
@@ -87,6 +88,13 @@ export default class ThingsViewPlugin extends Plugin {
 
     private async loadTasksSettings(): Promise<void> {
         this.tasksSettings = await this.tasks.settings();
+    }
+
+    /** Re-reads Tasks' settings; true if anything changed. */
+    async reloadTasksSettings(): Promise<boolean> {
+        const before = JSON.stringify(this.tasksSettings);
+        await this.loadTasksSettings();
+        return JSON.stringify(this.tasksSettings) !== before;
     }
 
     async activateView(): Promise<void> {

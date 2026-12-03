@@ -4,3 +4,4 @@ main.js
 .DS_Store
 test-vault/.obsidian/plugins/
 test-vault/.obsidian/workspace*.json
+.tasks-check/

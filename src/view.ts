@@ -302,8 +302,10 @@ export class ThingsView extends ItemView {
                 .onClick(() => this.plugin.editTask(task)),
         );
         menu.addSeparator();
+        const hidden = new Set(this.plugin.settings.hiddenStatuses);
         for (const status of this.plugin.tasksSettings.statuses) {
             const current = status.symbol === task.statusSymbol;
+            if (hidden.has(status.symbol) && !current) continue;
             menu.addItem((i) =>
                 i
                     .setTitle(`${status.name}  [${status.symbol}]`)

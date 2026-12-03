@@ -1,16 +1,8 @@
 import { App, PluginSettingTab, Setting, setIcon } from 'obsidian';
 import type ThingsViewPlugin from './main';
 import { GROUP_BY_LABELS, type GroupBy } from './grouping';
-
-export interface ViewConfig {
-    id: string;
-    name: string;
-    /** Lucide icon name, as used across Obsidian (e.g. "star", "calendar"). */
-    icon: string;
-    /** A Tasks query: exactly what you would write in a ```tasks block. */
-    query: string;
-    groupBy: GroupBy;
-}
+import { DEFAULT_VIEWS, type ViewConfig } from './defaults';
+export { DEFAULT_VIEWS, upgradeDefaultQueries, type ViewConfig } from './defaults';
 
 export interface ThingsViewSettings {
     views: ViewConfig[];
@@ -24,66 +16,10 @@ export interface ThingsViewSettings {
     /** Extra tags to hide from rows, comma-separated. */
     hiddenTags: string;
     showNoteName: boolean;
+    /** Status symbols left out of the right-click menu. */
+    hiddenStatuses: string[];
     /** How long a checked task lingers before it is written and leaves the list. */
     completeDelayMs: number;
-}
-
-export const DEFAULT_VIEWS: ViewConfig[] = [
-    {
-        id: 'today',
-        name: 'Today',
-        icon: 'star',
-        // Things-style Today: planned for today (scheduled) or due by today.
-        // A start date alone only means "available from", so it doesn't count.
-        query: 'not done\n(scheduled before tomorrow) OR (due before tomorrow)\nsort by priority\nsort by due',
-        groupBy: 'note',
-    },
-    {
-        id: 'upcoming',
-        name: 'Upcoming',
-        icon: 'calendar-days',
-        // Everything with a future date that isn't already in Today.
-        query:
-            'not done\n(scheduled after today) OR (due after today) OR (start after today)\n(no scheduled date) OR (scheduled after today)\n(no due date) OR (due after today)\nsort by priority',
-        groupBy: 'date',
-    },
-    {
-        id: 'anytime',
-        name: 'Anytime',
-        icon: 'layers',
-        // Available now, with no date planned.
-        query: 'not done\nno scheduled date\nno due date\n(no start date) OR (start before tomorrow)\nsort by priority',
-        groupBy: 'note',
-    },
-    {
-        id: 'logbook',
-        name: 'Logbook',
-        icon: 'archive',
-        query: 'done\ndone after 14 days ago\nsort by done reverse',
-        groupBy: 'doneDate',
-    },
-];
-
-/**
- * Earlier default queries, by view id. A saved view still using one of these
- * unchanged is upgraded to the current default; edited views are left alone.
- */
-export const PREVIOUS_DEFAULT_QUERIES: Record<string, string[]> = {
-    today: ['not done\nhappens before tomorrow\nsort by priority\nsort by happens'],
-    upcoming: ['not done\nhappens after today\nsort by happens\nsort by priority'],
-    anytime: ['not done\nno happens date\nsort by priority'],
-};
-
-export function upgradeDefaultQueries(views: ViewConfig[]): boolean {
-    let changed = false;
-    for (const view of views) {
-        const current = DEFAULT_VIEWS.find((d) => d.id === view.id);
-        if (current && PREVIOUS_DEFAULT_QUERIES[view.id]?.includes(view.query)) {
-            view.query = current.query;
-            changed = true;
-        }
-    }
-    return changed;
 }
 
 export const DEFAULT_SETTINGS: ThingsViewSettings = {
@@ -94,7 +30,17 @@ export const DEFAULT_SETTINGS: ThingsViewSettings = {
     hideGlobalFilter: true,
     hiddenTags: '',
     showNoteName: true,
+    hiddenStatuses: [],
     completeDelayMs: 700,
+};
+
+const STATUS_TYPE_LABELS: Record<string, string> = {
+    TODO: 'To do',
+    DONE: 'Done',
+    IN_PROGRESS: 'In progress',
+    CANCELLED: 'Cancelled',
+    ON_HOLD: 'On hold',
+    NON_TASK: 'Not a task',
 };
 
 export function newViewId(): string {
@@ -112,6 +58,14 @@ export class ThingsViewSettingTab extends PluginSettingTab {
     }
 
     display(): void {
+        // Re-read Tasks' statuses in case they changed, then redraw once.
+        void this.plugin.reloadTasksSettings().then((changed) => {
+            if (changed) this.render();
+        });
+        this.render();
+    }
+
+    private render(): void {
         const { containerEl } = this;
         containerEl.empty();
         const s = this.plugin.settings;
@@ -199,6 +153,23 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             );
 
         new Setting(containerEl)
+            .setName('Right-click menu')
+            .setDesc('Statuses come from your Tasks settings. Choose which ones the menu offers.')
+            .setHeading();
+        for (const status of this.plugin.tasksSettings.statuses) {
+            new Setting(containerEl)
+                .setName(`${status.name}  [${status.symbol}]`)
+                .setDesc(STATUS_TYPE_LABELS[status.type] ?? status.type)
+                .addToggle((t) =>
+                    t.setValue(!s.hiddenStatuses.includes(status.symbol)).onChange(async (show) => {
+                        s.hiddenStatuses = s.hiddenStatuses.filter((x) => x !== status.symbol);
+                        if (!show) s.hiddenStatuses.push(status.symbol);
+                        await this.plugin.saveSettings(false);
+                    }),
+                );
+        }
+
+        new Setting(containerEl)
             .setName('Views')
             .setDesc('Each view is a Tasks query, written exactly like a ```tasks block.')
             .setHeading()
@@ -217,7 +188,7 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                         s.views.push(view);
                         this.expanded.add(view.id);
                         await this.plugin.saveSettings();
-                        this.display();
+                        this.render();
                     }),
             )
             .addExtraButton((b) =>
@@ -229,7 +200,7 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                         s.views = structuredClone(DEFAULT_VIEWS);
                         s.activeViewId = s.views[0].id;
                         await this.plugin.saveSettings();
-                        this.display();
+                        this.render();
                     }),
             );
 
@@ -253,7 +224,7 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                 .onClick(async () => {
                     [s.views[index - 1], s.views[index]] = [s.views[index], s.views[index - 1]];
                     await this.plugin.saveSettings();
-                    this.display();
+                    this.render();
                 }),
         )
             .addExtraButton((b) =>
@@ -264,7 +235,7 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                     .onClick(async () => {
                         [s.views[index + 1], s.views[index]] = [s.views[index], s.views[index + 1]];
                         await this.plugin.saveSettings();
-                        this.display();
+                        this.render();
                     }),
             )
             .addExtraButton((b) =>
@@ -277,7 +248,7 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                         s.views.splice(index, 1);
                         if (s.activeViewId === view.id) s.activeViewId = s.views[0].id;
                         await this.plugin.saveSettings();
-                        this.display();
+                        this.render();
                     }),
             )
             .addExtraButton((b) =>
@@ -287,7 +258,7 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                     .onClick(() => {
                         if (open) this.expanded.delete(view.id);
                         else this.expanded.add(view.id);
-                        this.display();
+                        this.render();
                     }),
             );
 

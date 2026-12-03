@@ -93,3 +93,14 @@ describe('when date (Today/Upcoming placement)', () => {
         expect(groupTasks([t], 'date', today)[0].title).toBe('Today');
     });
 });
+
+describe('due date grouping', () => {
+    it('groups by due date only', () => {
+        const groups = groupTasks(
+            [task({ due: moment('2026-12-01') }), task({ scheduled: moment('2026-12-03'), due: moment('2026-12-04') })],
+            'dueDate',
+            today,
+        );
+        expect(groups.map((g) => g.title)).toEqual(['Overdue', 'Tomorrow']);
+    });
+});
