@@ -143,8 +143,18 @@ export class ThingsView extends ItemView {
         const actions = this.headerEl.createDiv({ cls: 'ttv-actions' });
         const add = actions.createEl('button', { cls: 'clickable-icon' });
         setIcon(add, 'plus');
-        setTooltip(add, 'New task');
+        setTooltip(add, this.plugin.settings.addTarget === 'daily' ? "New task in today's daily note" : 'New task in inbox note');
         add.addEventListener('click', () => this.plugin.addTask());
+        add.addEventListener('contextmenu', (evt) => {
+            evt.preventDefault();
+            const menu = new Menu();
+            const current = this.plugin.settings.addTarget;
+            menu.addItem((i) => i.setTitle('New task in inbox note').setIcon('inbox').setChecked(current === 'inbox').onClick(() => this.plugin.addTask('inbox')));
+            menu.addItem((i) =>
+                i.setTitle("New task in today's daily note").setIcon('calendar-days').setChecked(current === 'daily').onClick(() => this.plugin.addTask('daily')),
+            );
+            menu.showAtMouseEvent(evt);
+        });
         const refresh = actions.createEl('button', { cls: 'clickable-icon' });
         setIcon(refresh, 'refresh-cw');
         setTooltip(refresh, 'Refresh');

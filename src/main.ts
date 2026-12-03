@@ -1,7 +1,8 @@
 import { normalizePath, Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import { TasksAdapter } from './tasksAdapter';
 import { appendTaskLine, replaceTaskLine } from './lineWriter';
-import { DEFAULT_SETTINGS, DEFAULT_VIEWS, ThingsViewSettingTab, upgradeDefaultQueries, type ThingsViewSettings } from './settings';
+import { readDailyNoteConfig, dailyNotePath, renderDailyTemplate } from './dailyNote';
+import { DEFAULT_SETTINGS, DEFAULT_VIEWS, ThingsViewSettingTab, upgradeDefaultQueries, type AddTarget, type ThingsViewSettings } from './settings';
 import { ThingsView, VIEW_TYPE } from './view';
 import { normalizeTag } from './grouping';
 import { applyStatus, toggleReaches, DEFAULT_STATUSES, type StatusOption } from './statusChange';
@@ -31,6 +32,8 @@ export default class ThingsViewPlugin extends Plugin {
 
         this.addCommand({ id: 'open', name: 'Open sidebar', callback: () => this.activateView() });
         this.addCommand({ id: 'new-task', name: 'New task', callback: () => this.addTask() });
+        this.addCommand({ id: 'new-task-inbox', name: 'New task in inbox note', callback: () => this.addTask('inbox') });
+        this.addCommand({ id: 'new-task-daily', name: "New task in today's daily note", callback: () => this.addTask('daily') });
         this.addCommand({ id: 'refresh', name: 'Refresh', callback: () => this.refreshViews() });
 
         // Primary refresh signal: Tasks says its cache changed (internal event).
@@ -65,6 +68,7 @@ export default class ThingsViewPlugin extends Plugin {
     async loadSettings(): Promise<void> {
         const saved = (await this.loadData()) as Partial<ThingsViewSettings> | null;
         this.settings = Object.assign({}, DEFAULT_SETTINGS, saved ?? {});
+        if (this.settings.addTarget !== 'daily') this.settings.addTarget = 'inbox';
         if (!Array.isArray(this.settings.hiddenStatuses)) this.settings.hiddenStatuses = [];
         if (!Array.isArray(this.settings.views) || !this.settings.views.length) {
             this.settings.views = structuredClone(DEFAULT_VIEWS);
@@ -183,25 +187,60 @@ export default class ThingsViewPlugin extends Plugin {
         }
     }
 
-    /** Opens Tasks' create dialog and adds the task to the inbox note. */
-    async addTask(): Promise<void> {
+    /**
+     * Opens Tasks' create dialog and adds the task to the inbox note or to
+     * today's daily note (`where` defaults to the "New tasks go to" setting).
+     */
+    async addTask(where: AddTarget = this.settings.addTarget): Promise<void> {
         try {
             const line = await this.tasks.createLine();
             if (!line.trim()) return;
-            const path = normalizePath(this.settings.inboxPath || DEFAULT_SETTINGS.inboxPath);
-            let file = this.app.vault.getAbstractFileByPath(path);
-            if (!file) {
-                const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-                if (folder && !this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
-                file = await this.app.vault.create(path, '');
-            }
-            if (!(file instanceof TFile)) throw new Error(`${path} is not a note.`);
-            await this.app.vault.process(file, (data) => appendTaskLine(data, line, this.settings.inboxHeading));
+            const file =
+                where === 'daily'
+                    ? await this.addToDailyNote(line)
+                    : await this.appendToNote(
+                          normalizePath(this.settings.inboxPath || DEFAULT_SETTINGS.inboxPath),
+                          line,
+                          this.settings.inboxHeading,
+                          '',
+                      );
             new Notice(`Task added to ${file.basename}`);
             this.requestRefresh(1500);
         } catch (e) {
             new Notice(`Could not add task: ${e instanceof Error ? e.message : String(e)}`);
         }
+    }
+
+    /** Adds the line to today's daily note, creating it from your daily-note template if needed. */
+    private async addToDailyNote(line: string): Promise<TFile> {
+        const config = await readDailyNoteConfig(this.app);
+        const now = window.moment();
+        const path = normalizePath(dailyNotePath(config, now));
+        let initial = '';
+        if (!this.app.vault.getAbstractFileByPath(path) && config.template) {
+            const template = this.app.metadataCache.getFirstLinkpathDest(normalizePath(config.template), '');
+            if (!template) throw new Error(`Daily note template "${config.template}" not found.`);
+            const title = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '');
+            initial = renderDailyTemplate(await this.app.vault.read(template), now, config, title);
+        }
+        return this.appendToNote(path, line, this.settings.dailyHeading, initial);
+    }
+
+    /**
+     * Appends the line under `heading` in the note at `path`. A missing note is
+     * created with `initial` plus the task in one write, so a template plugin
+     * that processes new notes (e.g. Templater) sees the task already there.
+     */
+    private async appendToNote(path: string, line: string, heading: string, initial: string): Promise<TFile> {
+        const existing = this.app.vault.getAbstractFileByPath(path);
+        if (existing) {
+            if (!(existing instanceof TFile)) throw new Error(`${path} is not a note.`);
+            await this.app.vault.process(existing, (data) => appendTaskLine(data, line, heading));
+            return existing;
+        }
+        const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+        if (folder && !this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+        return this.app.vault.create(path, appendTaskLine(initial, line, heading));
     }
 
     /** Replaces the task's line in its note, refusing if the note changed underneath us. */

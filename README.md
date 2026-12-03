@@ -9,7 +9,7 @@ A clean, Things/Todoist-style sidebar for tasks managed by the
 - Click the circle to complete (click again within the delay to undo). Recurring tasks, done dates and custom statuses all go through Tasks itself.
 - Click a task to open its note at that line (Ctrl/Cmd-click for a new tab). Double-click or right-click → **Edit task…** opens Tasks' own edit dialog.
 - Right-click a task to set any status from your Tasks settings (Todo, In Progress, Cancelled, custom ones); choose which ones appear in this plugin's settings. When Tasks' own toggle reaches that status it is used, so completing a recurring task creates the next one; other changes follow Tasks' rules for done and cancelled dates.
-- **+** opens Tasks' create dialog and adds the task to your inbox note.
+- **+** opens Tasks' create dialog and adds the task to your inbox note or today's daily note (pick the default in settings; right-click **+** to use the other one once). The daily note's name, folder and template come from Periodic Notes or the core Daily notes plugin, and a missing note is created from that template. Commands: **New task**, **New task in inbox note**, **New task in today's daily note**.
 
 Requires **Tasks 8.7.0+** (for its `queryTasks` API) and Obsidian 1.13.1+.
 
@@ -46,6 +46,7 @@ All contact with Tasks lives in [`src/tasksAdapter.ts`](src/tasksAdapter.ts):
 |---|---|---|
 | `apiV1.queryTasks`, `executeToggleTaskDoneCommand`, `editTaskLineModal`, `createTaskLineModal` | Public Tasks API | Sidebar shows a clear message instead of crashing |
 | `obsidian-tasks-plugin:cache-update` event | Internal to Tasks | Falls back to Obsidian's file-change events (refresh is ~1s slower) |
+| Periodic Notes' `settings.daily`, core Daily notes' `instance.options` (in `src/dailyNote.ts`) | Internal to those plugins | Falls back to `.obsidian/daily-notes.json`, then to `YYYY-MM-DD` in the vault root |
 | Tasks' saved settings (global filter, statuses, task format, done/cancelled date options) | Internal to Tasks | Defaults are used: the global-filter tag shows as a chip, and the status menu offers Todo, Done, In Progress and Cancelled |
 
 Task objects from Tasks are copied into our own `TaskItem` shape in one function (`normalizeTask`), so a
