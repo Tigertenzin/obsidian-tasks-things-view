@@ -104,7 +104,7 @@ export class ThingsView extends ItemView {
                     groupEl.toggleClass('is-collapsed', this.collapsed.has(collapseKey));
                 });
             }
-            const list = groupEl.createDiv({ cls: 'ttv-group-tasks' });
+            const list = groupEl.createDiv({ cls: 'ttv-group-tasks markdown-rendered' });
             for (const task of group.tasks) this.renderTask(list, task, view, today);
         }
         this.bodyEl.scrollTop = scrollTop;
@@ -160,18 +160,24 @@ export class ThingsView extends ItemView {
 
     private renderTask(parent: HTMLElement, task: TaskItem, view: ViewConfig, today: moment.Moment): void {
         const s = this.plugin.settings;
-        const row = parent.createDiv({ cls: 'ttv-task' });
+        // Same markup Obsidian uses for task lists, so the theme's checkbox
+        // (including custom statuses like [/] or [-]) is what you see.
+        const row = parent.createDiv({ cls: 'ttv-task task-list-item' });
         row.dataset.priority = String(task.priority);
         row.dataset.status = String(task.statusType).toLowerCase();
         const isDone = task.statusType === 'DONE' || task.statusType === 'CANCELLED';
         if (isDone) row.addClass('is-done');
         if (task.statusType === 'CANCELLED') row.addClass('is-cancelled');
 
-        const check = row.createEl('button', { cls: 'ttv-check', attr: { 'aria-label': isDone ? 'Mark not done' : 'Complete task' } });
-        setIcon(check.createSpan({ cls: 'ttv-check-mark' }), 'check');
+        const check = row.createEl('input', {
+            type: 'checkbox',
+            cls: 'task-list-item-checkbox',
+            attr: { 'aria-label': isDone ? 'Mark not done' : 'Complete task' },
+        });
+        setTaskState(row, check, task.statusSymbol);
         check.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.onCheck(row, task);
+            this.onCheck(row, check, task);
         });
 
         const content = row.createDiv({ cls: 'ttv-content' });
@@ -179,6 +185,7 @@ export class ThingsView extends ItemView {
         content.createDiv({ cls: 'ttv-task-title', text: title });
 
         const meta = content.createDiv({ cls: 'ttv-meta' });
+        this.renderPriorityChip(meta, task);
         this.renderDateChip(meta, task, today, isDone);
         if (task.recurrence) {
             const r = meta.createSpan({ cls: 'ttv-chip ttv-chip-icon' });
@@ -206,6 +213,14 @@ export class ThingsView extends ItemView {
         });
     }
 
+    private renderPriorityChip(meta: HTMLElement, task: TaskItem): void {
+        const p = PRIORITY_CHIPS[task.priority];
+        if (!p) return;
+        const chip = meta.createSpan({ cls: `ttv-chip ttv-chip-priority is-${p.tone}` });
+        setIcon(chip, p.icon);
+        setTooltip(chip, p.label);
+    }
+
     private renderDateChip(meta: HTMLElement, task: TaskItem, today: moment.Moment, isDone: boolean): void {
         if (isDone && task.done) {
             meta.createSpan({ cls: 'ttv-chip ttv-chip-date', text: shortDateLabel(task.done, today) });
@@ -228,7 +243,7 @@ export class ThingsView extends ItemView {
         setTooltip(chip, `${label} ${date.format('dddd, MMMM D, YYYY')}`);
     }
 
-    private onCheck(row: HTMLElement, task: TaskItem): void {
+    private onCheck(row: HTMLElement, check: HTMLInputElement, task: TaskItem): void {
         const key = `${task.path}:${task.lineNumber}`;
         const existing = this.pending.get(key);
         if (existing !== undefined) {
@@ -236,9 +251,13 @@ export class ThingsView extends ItemView {
             window.clearTimeout(existing);
             this.pending.delete(key);
             row.removeClass('is-completing');
+            setTaskState(row, check, task.statusSymbol);
             return;
         }
         row.addClass('is-completing');
+        // Show the state it is about to become (checked, or unchecked when un-completing).
+        const isChecked = task.statusSymbol !== ' ';
+        setTaskState(row, check, isChecked && task.statusType !== 'IN_PROGRESS' ? ' ' : 'x');
         const timer = window.setTimeout(async () => {
             const ok = await this.plugin.toggleTask(task);
             this.pending.delete(key);
@@ -247,6 +266,7 @@ export class ThingsView extends ItemView {
                 row.addClass('is-leaving');
             } else {
                 row.removeClass('is-completing');
+                setTaskState(row, check, task.statusSymbol);
             }
             this.plugin.requestRefresh(1500);
         }, this.plugin.settings.completeDelayMs);
@@ -295,4 +315,21 @@ export class ThingsView extends ItemView {
         );
         menu.showAtMouseEvent(e);
     }
+}
+
+const PRIORITY_CHIPS: Record<number, { icon: string; label: string; tone: string } | undefined> = {
+    0: { icon: 'chevrons-up', label: 'Highest priority', tone: 'high' },
+    1: { icon: 'chevron-up', label: 'High priority', tone: 'high' },
+    2: { icon: 'chevron-up', label: 'Medium priority', tone: 'medium' },
+    4: { icon: 'chevron-down', label: 'Low priority', tone: 'low' },
+    5: { icon: 'chevrons-down', label: 'Lowest priority', tone: 'low' },
+};
+
+/** Mirrors Obsidian's own task markup: data-task on the item and checkbox, checked unless [ ]. */
+function setTaskState(row: HTMLElement, check: HTMLInputElement, symbol: string): void {
+    const checked = symbol !== ' ';
+    row.dataset.task = symbol;
+    check.dataset.task = symbol;
+    check.checked = checked;
+    row.toggleClass('is-checked', checked);
 }
