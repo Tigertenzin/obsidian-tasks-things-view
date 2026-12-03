@@ -41,7 +41,8 @@ export const DEFAULT_VIEWS: ViewConfig[] = [
         id: 'logbook',
         name: 'Logbook',
         icon: 'archive',
-        query: 'done\ndone after 14 days ago\nsort by done reverse',
+        // Completed tasks (not cancelled), most recently completed first.
+        query: 'status.type is DONE\nsort by done reverse\nlimit 100',
         groupBy: 'doneDate',
     },
 ];
@@ -56,6 +57,7 @@ export const PREVIOUS_DEFAULT_QUERIES: Record<string, string[]> = {
         'not done\nhappens after today\nsort by happens\nsort by priority',
         'not done\n(scheduled after today) OR (due after today) OR (start after today)\n(no scheduled date) OR (scheduled after today)\n(no due date) OR (due after today)\nsort by priority',
     ],
+    logbook: ['done\ndone after 14 days ago\nsort by done reverse'],
     anytime: [
         'not done\nno happens date\nsort by priority',
         'not done\nno scheduled date\nno due date\n(no start date) OR (start before tomorrow)\nsort by priority',

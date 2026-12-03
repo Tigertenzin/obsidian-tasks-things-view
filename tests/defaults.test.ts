@@ -22,4 +22,10 @@ describe('upgradeDefaultQueries', () => {
         upgradeDefaultQueries(views);
         expect(views[1].query.endsWith('limit 5')).toBe(true);
     });
+    it('upgrades the 0.3.0 Logbook', () => {
+        const views: ViewConfig[] = [{ id: 'logbook', name: 'Logbook', icon: 'archive', groupBy: 'doneDate', query: 'done\ndone after 14 days ago\nsort by done reverse' }];
+        expect(upgradeDefaultQueries(views)).toBe(true);
+        expect(views[0].query).toBe('status.type is DONE\nsort by done reverse\nlimit 100');
+        expect(views[0].groupBy).toBe('doneDate');
+    });
 });
