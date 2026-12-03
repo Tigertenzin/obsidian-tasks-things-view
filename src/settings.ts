@@ -4,9 +4,16 @@ import { GROUP_BY_LABELS, type GroupBy } from './grouping';
 import { DEFAULT_VIEWS, type ViewConfig } from './defaults';
 export { DEFAULT_VIEWS, upgradeDefaultQueries, type ViewConfig } from './defaults';
 
+/** Where "New task" puts tasks. */
+export type AddTarget = 'inbox' | 'daily';
+
 export interface ThingsViewSettings {
     views: ViewConfig[];
     activeViewId: string;
+    /** Default destination for "New task" and the + button. */
+    addTarget: AddTarget;
+    /** Optional heading in the daily note to add tasks under. */
+    dailyHeading: string;
     /** Note where "New task" adds tasks. */
     inboxPath: string;
     /** Optional heading in the inbox note to add tasks under. */
@@ -25,6 +32,8 @@ export interface ThingsViewSettings {
 export const DEFAULT_SETTINGS: ThingsViewSettings = {
     views: DEFAULT_VIEWS,
     activeViewId: 'today',
+    addTarget: 'inbox',
+    dailyHeading: '',
     inboxPath: 'Inbox.md',
     inboxHeading: '',
     hideGlobalFilter: true,
@@ -78,6 +87,20 @@ export class ThingsViewSettingTab extends PluginSettingTab {
         new Setting(containerEl).setName('Adding tasks').setHeading();
 
         new Setting(containerEl)
+            .setName('New tasks go to')
+            .setDesc('Where the + button and "New task" put tasks. Right-click + to pick the other one for a single task.')
+            .addDropdown((d) =>
+                d
+                    .addOption('inbox', 'Inbox note')
+                    .addOption('daily', "Today's daily note")
+                    .setValue(s.addTarget)
+                    .onChange(async (v) => {
+                        s.addTarget = v === 'daily' ? 'daily' : 'inbox';
+                        await this.plugin.saveSettings(false);
+                    }),
+            );
+
+        new Setting(containerEl)
             .setName('Inbox note')
             .setDesc('Where "New task" puts tasks. Created if it does not exist.')
             .addText((t) =>
@@ -99,6 +122,21 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                     .setValue(s.inboxHeading)
                     .onChange(async (v) => {
                         s.inboxHeading = v;
+                        await this.plugin.saveSettings(false);
+                    }),
+            );
+
+        new Setting(containerEl)
+            .setName('Daily note heading')
+            .setDesc(
+                'Optional. New tasks go under this heading in today\'s daily note. The note\'s name, folder and template come from Periodic Notes or the core Daily notes plugin; a missing note is created from that template.',
+            )
+            .addText((t) =>
+                t
+                    .setPlaceholder('Tasks')
+                    .setValue(s.dailyHeading)
+                    .onChange(async (v) => {
+                        s.dailyHeading = v;
                         await this.plugin.saveSettings(false);
                     }),
             );
