@@ -20,6 +20,7 @@
  */
 import type { App, EventRef, Events, moment } from 'obsidian';
 import { statusesFromSettings, type StatusOption } from './statusChange';
+import type { Reminder } from './reminders';
 
 export const TASKS_PLUGIN_ID = 'obsidian-tasks-plugin';
 export const MIN_TASKS_VERSION = '8.7.0';
@@ -45,6 +46,8 @@ export interface TaskItem {
     done: moment.Moment | null;
     recurrence: string;
     tags: string[];
+    /** Set for an Apple Reminders item (then `path` is a reminders:// pseudo path). */
+    reminder?: Reminder;
 }
 
 export interface TasksSettingsSnapshot {

@@ -1,5 +1,6 @@
 /** Default views and upgrades of saved views. Pure, so it is unit-tested. */
 import type { GroupBy } from './grouping';
+import { DEFAULT_REMINDER_FILTERS, type ReminderFilter } from './reminders';
 
 export interface ViewConfig {
     id: string;
@@ -9,6 +10,16 @@ export interface ViewConfig {
     /** A Tasks query: exactly what you would write in a ```tasks block. */
     query: string;
     groupBy: GroupBy;
+    /**
+     * Which Apple Reminders the view adds (macOS). Unset means the default for
+     * the view's id (see DEFAULT_REMINDER_FILTERS), so views saved before
+     * reminders existed get them too.
+     */
+    reminders?: ReminderFilter;
+}
+
+export function reminderFilterFor(view: ViewConfig): ReminderFilter {
+    return view.reminders ?? DEFAULT_REMINDER_FILTERS[view.id] ?? 'none';
 }
 
 export const DEFAULT_VIEWS: ViewConfig[] = [

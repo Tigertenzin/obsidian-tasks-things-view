@@ -7,10 +7,15 @@ import { ThingsView, VIEW_TYPE } from './view';
 import { normalizeTag } from './grouping';
 import { applyStatus, toggleReaches, DEFAULT_STATUSES, type StatusOption } from './statusChange';
 import type { TaskItem, TasksSettingsSnapshot } from './tasksAdapter';
+import { ICON_ID, registerIcon } from './icon';
+import { RemindersClient } from './remindersClient';
+import { ReminderModal } from './reminderModal';
+import type { Reminder } from './reminders';
 
 export default class ThingsViewPlugin extends Plugin {
     settings!: ThingsViewSettings;
     tasks!: TasksAdapter;
+    reminders!: RemindersClient;
     /** Last-read Tasks settings (global filter, statuses, date options). */
     tasksSettings: TasksSettingsSnapshot = {
         globalFilter: '',
@@ -25,16 +30,36 @@ export default class ThingsViewPlugin extends Plugin {
     async onload(): Promise<void> {
         this.tasks = new TasksAdapter(this.app);
         await this.loadSettings();
+        this.reminders = new RemindersClient(this.manifest.version, () => this.requestRefresh(50));
+        registerIcon();
 
         this.registerView(VIEW_TYPE, (leaf) => new ThingsView(leaf, this));
-        this.addRibbonIcon('circle-check-big', 'Open Tasks sidebar', () => this.activateView());
+        this.addRibbonIcon(ICON_ID, 'Open Tasks sidebar', () => this.activateView());
         this.addSettingTab(new ThingsViewSettingTab(this.app, this));
 
         this.addCommand({ id: 'open', name: 'Open sidebar', callback: () => this.activateView() });
         this.addCommand({ id: 'new-task', name: 'New task', callback: () => this.addTask() });
         this.addCommand({ id: 'new-task-inbox', name: 'New task in inbox note', callback: () => this.addTask('inbox') });
         this.addCommand({ id: 'new-task-daily', name: "New task in today's daily note", callback: () => this.addTask('daily') });
-        this.addCommand({ id: 'refresh', name: 'Refresh', callback: () => this.refreshViews() });
+        this.addCommand({ id: 'refresh', name: 'Refresh', callback: () => this.refresh() });
+        this.addCommand({
+            id: 'new-reminder',
+            name: 'New Apple Reminder',
+            checkCallback: (checking) => {
+                if (!this.remindersActive) return false;
+                if (!checking) this.newReminder();
+                return true;
+            },
+        });
+        this.addCommand({
+            id: 'show-reminders-helper',
+            name: 'Show the Reminders helper window',
+            checkCallback: (checking) => {
+                if (!this.remindersActive) return false;
+                if (!checking) void this.reminders.showHelperWindow().catch((e) => this.notifyError('Could not open the helper', e));
+                return true;
+            },
+        });
 
         // Primary refresh signal: Tasks says its cache changed (internal event).
         this.registerEvent(this.tasks.onCacheUpdate(() => this.requestRefresh(100)));
@@ -58,17 +83,35 @@ export default class ThingsViewPlugin extends Plugin {
         this.app.workspace.onLayoutReady(async () => {
             await this.loadTasksSettings();
             this.refreshViews();
+            if (this.settings.remindersEnabled) this.reminders.start();
         });
     }
 
     onunload(): void {
         if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer);
+        // The helper quits by itself once no Obsidian window is connected.
+        this.reminders.stop();
+    }
+
+    /** Reminders are turned on and this is desktop macOS. */
+    get remindersActive(): boolean {
+        return this.settings.remindersEnabled && RemindersClient.supported;
+    }
+
+    /** Refresh button and command: re-read notes and reminders. */
+    refresh(): void {
+        this.refreshViews();
+        if (this.remindersActive) {
+            if (this.reminders.status.state === 'connected') void this.reminders.reload().catch(() => undefined);
+            else if (this.reminders.status.state !== 'stopped') this.reminders.start();
+        }
     }
 
     async loadSettings(): Promise<void> {
         const saved = (await this.loadData()) as Partial<ThingsViewSettings> | null;
         this.settings = Object.assign({}, DEFAULT_SETTINGS, saved ?? {});
-        if (this.settings.addTarget !== 'daily') this.settings.addTarget = 'inbox';
+        if (this.settings.addTarget !== 'daily' && this.settings.addTarget !== 'reminders') this.settings.addTarget = 'inbox';
+        if (!Array.isArray(this.settings.remindersHiddenLists)) this.settings.remindersHiddenLists = [];
         if (!Array.isArray(this.settings.hiddenStatuses)) this.settings.hiddenStatuses = [];
         if (!Array.isArray(this.settings.views) || !this.settings.views.length) {
             this.settings.views = structuredClone(DEFAULT_VIEWS);
@@ -133,6 +176,7 @@ export default class ThingsViewPlugin extends Plugin {
 
     /** Completes / un-completes via Tasks, so recurrence and done dates follow your Tasks settings. */
     async toggleTask(task: TaskItem): Promise<boolean> {
+        if (task.reminder) return this.setReminderCompleted(task.reminder, !task.reminder.completed);
         try {
             const replacement = this.tasks.toggleDone(task.originalMarkdown, task.path);
             return await this.writeLine(task, replacement);
@@ -176,8 +220,12 @@ export default class ThingsViewPlugin extends Plugin {
         }
     }
 
-    /** Opens Tasks' own edit dialog, then writes the result back. */
+    /** Opens Tasks' own edit dialog (or the reminder dialog), then writes the result back. */
     async editTask(task: TaskItem): Promise<void> {
+        if (task.reminder) {
+            this.editReminder(task.reminder);
+            return;
+        }
         try {
             const updated = await this.tasks.editLine(task.originalMarkdown);
             if (!updated || updated === task.originalMarkdown) return;
@@ -192,6 +240,13 @@ export default class ThingsViewPlugin extends Plugin {
      * today's daily note (`where` defaults to the "New tasks go to" setting).
      */
     async addTask(where: AddTarget = this.settings.addTarget): Promise<void> {
+        if (where === 'reminders') {
+            if (this.remindersActive) {
+                this.newReminder();
+                return;
+            }
+            where = 'inbox';
+        }
         try {
             const line = await this.tasks.createLine();
             if (!line.trim()) return;
@@ -241,6 +296,78 @@ export default class ThingsViewPlugin extends Plugin {
         const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
         if (folder && !this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
         return this.app.vault.create(path, appendTaskLine(initial, line, heading));
+    }
+
+    // ---------- Apple Reminders ----------
+
+    async setReminderCompleted(reminder: Reminder, completed: boolean): Promise<boolean> {
+        try {
+            await this.reminders.update(reminder.id, { completed });
+            return true;
+        } catch (e) {
+            this.notifyError('Could not update the reminder', e);
+            return false;
+        }
+    }
+
+    editReminder(reminder: Reminder): void {
+        if (!this.reminders.ready) {
+            new Notice('Apple Reminders is not available right now.');
+            return;
+        }
+        new ReminderModal(this.app, {
+            reminder,
+            lists: this.reminders.lists,
+            onSave: async (patch) => {
+                try {
+                    await this.reminders.update(reminder.id, patch);
+                    return true;
+                } catch (e) {
+                    this.notifyError('Could not save the reminder', e);
+                    return false;
+                }
+            },
+            onDelete: () => this.deleteReminder(reminder),
+            onOpenInReminders: () => void this.reminders.openInRemindersApp(reminder),
+        }).open();
+    }
+
+    /** Opens the new-reminder dialog; from the Today view it starts out due today. */
+    newReminder(): void {
+        if (!this.reminders.ready) {
+            new Notice('Apple Reminders is not available right now. Check the plugin settings.');
+            return;
+        }
+        new ReminderModal(this.app, {
+            lists: this.reminders.lists,
+            defaultListId: this.settings.remindersDefaultList,
+            defaultDue: this.settings.activeViewId === 'today' ? window.moment().format('YYYY-MM-DD') : undefined,
+            onSave: async (patch) => {
+                try {
+                    const r = await this.reminders.create({ ...patch, title: patch.title ?? '' });
+                    new Notice(`Reminder added to ${r.listTitle}`);
+                    return true;
+                } catch (e) {
+                    this.notifyError('Could not add the reminder', e);
+                    return false;
+                }
+            },
+        }).open();
+    }
+
+    async deleteReminder(reminder: Reminder): Promise<boolean> {
+        if (!confirm(`Delete the reminder "${reminder.title}" from Apple Reminders?`)) return false;
+        try {
+            await this.reminders.delete(reminder.id);
+            return true;
+        } catch (e) {
+            this.notifyError('Could not delete the reminder', e);
+            return false;
+        }
+    }
+
+    notifyError(what: string, e: unknown): void {
+        new Notice(`${what}: ${e instanceof Error ? e.message : String(e)}`);
     }
 
     /** Replaces the task's line in its note, refusing if the note changed underneath us. */

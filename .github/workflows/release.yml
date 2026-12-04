@@ -1,5 +1,7 @@
 # Builds the plugin and attaches main.js, manifest.json and styles.css (what
-# Obsidian installs from) to the GitHub release for a version tag, e.g. "1.3.0".
+# Obsidian installs from) to the GitHub release for a version tag, e.g. "1.3.0",
+# plus TasksThingsViewHelper.zip: the macOS Reminders helper app, which the
+# plugin downloads from the release matching its own version.
 # The tag must match manifest.json's version. Two ways in:
 # - push an annotated tag: a release is created, with the tag message as notes;
 # - publish a release from the GitHub website: its files are attached.
@@ -19,7 +21,45 @@ permissions:
   contents: write
 
 jobs:
+  # The Reminders helper, signed with the project's self-signed certificate
+  # (secrets HELPER_CERT_P12, base64 of a .p12, and HELPER_CERT_PASSWORD). The
+  # plugin only installs a helper signed with that certificate.
+  helper:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import signing certificate
+        env:
+          P12: ${{ secrets.HELPER_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.HELPER_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          rm "$RUNNER_TEMP/cert.p12"
+          # The certificate must be the one the plugin trusts.
+          expected="$(grep -o "HELPER_CERT_SHA1 = '[0-9A-F]*'" src/remindersClient.ts | grep -o '[0-9A-F]\{40\}')"
+          security find-identity -p codesigning "$keychain" | grep -q "$expected" || { echo "Signing certificate does not match HELPER_CERT_SHA1 ($expected)"; exit 1; }
+          echo "SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "SIGN_IDENTITY=$expected" >> "$GITHUB_ENV"
+
+      - name: Build helper
+        run: helper/build.sh "$GITHUB_REF_NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helper
+          path: helper/build/TasksThingsViewHelper.zip
+          if-no-files-found: error
+
   release:
+    needs: helper
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +71,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: helper
 
       - name: Check tag matches manifest version
         run: |
@@ -46,7 +90,7 @@ jobs:
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # Release already exists (made on the website): just attach files.
-            gh release upload "$GITHUB_REF_NAME" main.js manifest.json styles.css --clobber
+            gh release upload "$GITHUB_REF_NAME" main.js manifest.json styles.css TasksThingsViewHelper.zip --clobber
           else
             # actions/checkout can leave the tag lightweight; refetch it so the
             # annotation (the release notes) is available locally.
@@ -54,5 +98,5 @@ jobs:
             gh release create "$GITHUB_REF_NAME" \
               --title "$GITHUB_REF_NAME" \
               --notes-from-tag \
-              main.js manifest.json styles.css
+              main.js manifest.json styles.css TasksThingsViewHelper.zip
           fi
