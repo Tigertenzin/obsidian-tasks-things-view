@@ -131,8 +131,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser?.show()
     }
 
+    /// ISO 8601, with or without fractional seconds (JavaScript's toISOString has them).
     static func parseISO(_ s: String) -> Date? {
-        ISO8601DateFormatter().date(from: s)
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: s) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: s)
     }
 
     /// Shows an event in the Calendar app. A repeating event's occurrence is

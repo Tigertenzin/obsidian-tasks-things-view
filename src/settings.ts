@@ -579,7 +579,11 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             return;
         }
         if (status.calendarAccess === 'granted') {
-            access.setDesc(`Allowed. ${client.calendars.length} calendar${client.calendars.length === 1 ? '' : 's'}, the same ones the Calendar app shows.`);
+            access.setDesc(
+                status.calendarError
+                    ? `Allowed, but reading events failed: ${status.calendarError}`
+                    : `Allowed. ${client.calendars.length} calendar${client.calendars.length === 1 ? '' : 's'}, the same ones the Calendar app shows.`,
+            );
         } else if (status.calendarAccess === 'notDetermined') {
             access.setDesc('Waiting for you to allow Calendar access.');
             run(access, 'Allow access', () => client.requestCalendarAccess(), true);

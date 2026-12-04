@@ -227,6 +227,8 @@ export class ThingsView extends ItemView {
         else if (state === 'connected' && wantsReminders && access !== 'granted') text = 'Apple Reminders: access not allowed yet. Open settings.';
         else if (state === 'connected' && wantsEvents && !client.supportsCalendar) text = 'Calendar: update the helper app in settings.';
         else if (state === 'connected' && wantsEvents && calendarAccess !== 'granted') text = 'Calendar: access not allowed yet. Open settings.';
+        else if (state === 'connected' && wantsReminders && client.status.remindersError) text = `Apple Reminders: ${client.status.remindersError}`;
+        else if (state === 'connected' && wantsEvents && client.status.calendarError) text = `Calendar: ${client.status.calendarError}`;
         if (!text) return;
         const el = this.bodyEl.createDiv({ cls: 'ttv-reminders-notice' });
         setIcon(el.createSpan({ cls: 'ttv-reminders-notice-icon' }), 'bell-off');

@@ -13,7 +13,7 @@
  * Protocol (helper/Sources/SocketServer.swift): JSON objects, one per line,
  * over ~/Library/Application Support/TasksThingsView/helper.sock.
  */
-import { Platform, requestUrl } from 'obsidian';
+import { Platform, requestUrl, type moment } from 'obsidian';
 import type * as Net from 'net';
 import type * as Fs from 'fs';
 import type * as Path from 'path';
@@ -51,6 +51,9 @@ export interface HelperStatus {
     calendarAccess?: string;
     /** What the running helper can do ("reminders", "calendar"); older helpers send none. */
     features?: string[];
+    /** The last reminders or calendar read failed (the other one keeps working). */
+    remindersError?: string;
+    calendarError?: string;
     version?: string;
     message?: string;
 }
@@ -390,10 +393,16 @@ export class RemindersClient {
 
         if (this.wants.reminders && hello.access === 'granted') {
             jobs.push(
-                Promise.all([this.request('lists'), this.request('reminders', { completedDays: COMPLETED_DAYS })]).then(([lists, reminders]) => {
-                    this.lists = Array.isArray(lists) ? (lists as ReminderList[]) : [];
-                    this.reminders = Array.isArray(reminders) ? (reminders as Reminder[]) : [];
-                }),
+                Promise.all([this.request('lists'), this.request('reminders', { completedDays: COMPLETED_DAYS })]).then(
+                    ([lists, reminders]) => {
+                        this.lists = Array.isArray(lists) ? (lists as ReminderList[]) : [];
+                        this.reminders = Array.isArray(reminders) ? (reminders as Reminder[]) : [];
+                        this.status.remindersError = undefined;
+                    },
+                    (e) => {
+                        this.status.remindersError = errorText(e);
+                    },
+                ),
             );
         } else {
             this.lists = [];
@@ -403,11 +412,17 @@ export class RemindersClient {
         if (this.wants.calendar && this.supportsCalendar && hello.calendarAccess === 'granted') {
             const start = window.moment().startOf('day');
             const end = start.clone().add(EVENT_DAYS, 'days');
+            // Plain ISO 8601 in UTC, without milliseconds.
+            const iso = (d: moment.Moment) => d.clone().utc().format('YYYY-MM-DDTHH:mm:ss[Z]');
             jobs.push(
-                Promise.all([this.request('calendars'), this.request('events', { start: start.toISOString(), end: end.toISOString() })]).then(
+                Promise.all([this.request('calendars'), this.request('events', { start: iso(start), end: iso(end) })]).then(
                     ([calendars, events]) => {
                         this.calendars = Array.isArray(calendars) ? (calendars as CalendarInfo[]) : [];
                         this.events = Array.isArray(events) ? (events as CalendarEvent[]) : [];
+                        this.status.calendarError = undefined;
+                    },
+                    (e) => {
+                        this.status.calendarError = errorText(e);
                     },
                 ),
             );
