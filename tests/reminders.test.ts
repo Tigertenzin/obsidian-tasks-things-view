@@ -7,6 +7,7 @@ import {
     priorityChoice,
     priorityRank,
     reminderToTask,
+    reminderToTaskLine,
     type Reminder,
 } from '../src/reminders';
 import { groupTasks, sourceName } from '../src/grouping';
@@ -104,5 +105,30 @@ describe('compareVersions', () => {
         expect(compareVersions('0.4.0', '0.10.0')).toBe(-1);
         expect(compareVersions('1.0', '1.0.0')).toBe(0);
         expect(compareVersions('0.4.1', '0.4.0')).toBe(1);
+    });
+});
+
+describe('reminderToTaskLine', () => {
+    const emoji = { taskFormat: 'tasksPluginEmoji', globalFilter: '#task' };
+    it('writes Tasks emoji fields in order', () => {
+        const r = rem({ title: 'Pay  rent', priority: 1, recurrence: 'every month', dueDate: '2026-12-31' });
+        expect(reminderToTaskLine(r, emoji)).toBe('- [ ] Pay rent #task ⏫ 🔁 every month 📅 2026-12-31');
+    });
+    it('keeps time, notes and link on indented lines', () => {
+        const r = rem({ title: 'Call', dueDate: '2026-12-05', dueTime: '18:30', notes: 'line one\n\nline two', url: 'https://x.y' });
+        expect(reminderToTaskLine(r, emoji).split('\n')).toEqual([
+            '- [ ] Call #task 📅 2026-12-05',
+            '\t- Due at 18:30',
+            '\t- line one',
+            '\t- line two',
+            '\t- https://x.y',
+        ]);
+    });
+    it('writes Dataview fields and skips an empty or present global filter', () => {
+        const r = rem({ title: 'Buy #task milk', priority: 9, dueDate: '2026-12-05' });
+        expect(reminderToTaskLine(r, { taskFormat: 'dataview', globalFilter: '#task' })).toBe(
+            '- [ ] Buy #task milk  [priority:: low]  [due:: 2026-12-05]',
+        );
+        expect(reminderToTaskLine(rem({ title: 'Plain' }), { taskFormat: 'tasksPluginEmoji', globalFilter: '' })).toBe('- [ ] Plain');
     });
 });

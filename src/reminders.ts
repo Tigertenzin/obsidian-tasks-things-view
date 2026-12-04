@@ -175,3 +175,42 @@ export function compareVersions(a: string, b: string): number {
     }
     return 0;
 }
+
+export interface TaskLineOptions {
+    /** Tasks' task format: 'dataview' writes [due:: …] fields; anything else writes emoji. */
+    taskFormat: string;
+    /** Tasks' global filter (e.g. #task), added so Tasks picks the task up. */
+    globalFilter: string;
+}
+
+const PRIORITY_FIELDS: Record<number, { emoji: string; name: string } | undefined> = {
+    1: { emoji: '⏫', name: 'high' },
+    2: { emoji: '🔼', name: 'medium' },
+    4: { emoji: '🔽', name: 'low' },
+};
+
+/**
+ * A Tasks line for a reminder being moved into a note, in Tasks' field order:
+ * description, priority, recurrence, due. Tasks has no due times, and the
+ * reminder's notes have no field, so both go on indented lines underneath.
+ */
+export function reminderToTaskLine(r: Reminder, opts: TaskLineOptions): string {
+    let description = r.title.replace(/\s+/g, ' ').trim() || 'Untitled reminder';
+    const filter = opts.globalFilter.trim();
+    if (filter && !description.split(' ').includes(filter)) description += ` ${filter}`;
+
+    const dataview = opts.taskFormat === 'dataview';
+    const fields: string[] = [];
+    const priority = PRIORITY_FIELDS[priorityRank(r.priority)];
+    if (priority) fields.push(dataview ? `[priority:: ${priority.name}]` : priority.emoji);
+    if (r.recurrence) fields.push(dataview ? `[repeat:: ${r.recurrence}]` : `🔁 ${r.recurrence}`);
+    if (r.dueDate) fields.push(dataview ? `[due:: ${r.dueDate}]` : `📅 ${r.dueDate}`);
+
+    const lines = [`- [ ] ${[description, ...fields].join(dataview ? '  ' : ' ')}`];
+    const extra: string[] = [];
+    if (r.dueTime) extra.push(`Due at ${r.dueTime}`);
+    for (const note of r.notes.split(/\r?\n/)) if (note.trim()) extra.push(note.trim());
+    if (r.url && !r.notes.includes(r.url)) extra.push(r.url);
+    for (const text of extra) lines.push(`\t- ${text}`);
+    return lines.join('\n');
+}

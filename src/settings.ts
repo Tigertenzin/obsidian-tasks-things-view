@@ -35,7 +35,12 @@ export interface ThingsViewSettings {
     remindersHiddenLists: string[];
     /** List for new reminders ('' = the Reminders app's default list). */
     remindersDefaultList: string;
+    /** What "Move to note" does with the reminder once the task is written. */
+    remindersMoveAction: ReminderMoveAction;
 }
+
+/** After a reminder is moved into a note: complete it (dated today) or delete it. */
+export type ReminderMoveAction = 'complete' | 'delete';
 
 export const DEFAULT_SETTINGS: ThingsViewSettings = {
     views: DEFAULT_VIEWS,
@@ -52,6 +57,7 @@ export const DEFAULT_SETTINGS: ThingsViewSettings = {
     remindersEnabled: false,
     remindersHiddenLists: [],
     remindersDefaultList: '',
+    remindersMoveAction: 'complete',
 };
 
 const STATUS_TYPE_LABELS: Record<string, string> = {
@@ -486,6 +492,22 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                     await this.plugin.saveSettings(false);
                 });
             });
+
+        new Setting(el)
+            .setName('After moving a reminder to a note')
+            .setDesc(
+                'Right-click a reminder → Move to… adds it as a task where new tasks go, then does this to the reminder. A repeating reminder is always deleted, because its repeat moves with the task.',
+            )
+            .addDropdown((d) =>
+                d
+                    .addOption('complete', 'Mark it completed')
+                    .addOption('delete', 'Delete it')
+                    .setValue(s.remindersMoveAction)
+                    .onChange(async (v) => {
+                        s.remindersMoveAction = v === 'delete' ? 'delete' : 'complete';
+                        await this.plugin.saveSettings(false);
+                    }),
+            );
 
         new Setting(el).setName('Lists to show').setDesc('Turn a list off to leave its reminders out of every view.');
         for (const list of client.lists) {
