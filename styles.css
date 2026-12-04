@@ -265,3 +265,47 @@
     color: var(--color-green);
 }
 .ttv-settings-query-error.is-error { color: var(--text-error); white-space: pre-wrap; }
+
+/* ---------- Apple Reminders ---------- */
+.ttv-list-dot {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ttv-list-color, var(--interactive-accent));
+}
+.ttv-chip-glyph.ttv-list-dot { width: 7px; height: 7px; margin-right: 1px; }
+.ttv-reminders-notice {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 2px 8px 6px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: var(--background-secondary);
+    color: var(--ttv-muted);
+    font-size: var(--font-ui-smaller);
+    cursor: pointer;
+}
+.ttv-reminders-notice:hover { color: var(--text-normal); }
+.ttv-reminders-notice-icon { display: inline-flex; }
+.ttv-reminders-notice-icon svg { width: 13px; height: 13px; }
+
+.ttv-reminder-modal .setting-item { border-top: none; padding: 8px 0; }
+.ttv-reminder-modal .ttv-reminder-title input { width: 100%; }
+.ttv-reminder-modal .ttv-reminder-title .setting-item-control { flex: 1 1 60%; }
+.ttv-reminder-modal textarea { width: 100%; min-width: 240px; resize: vertical; }
+.ttv-reminder-modal .ttv-reminder-date,
+.ttv-reminder-modal .ttv-reminder-time { font-variant-numeric: tabular-nums; }
+.ttv-reminder-modal .ttv-reminder-time:disabled { opacity: 0.4; }
+.ttv-reminder-footer { padding-top: 14px !important; }
+.ttv-reminder-footer .setting-item-info { display: none; }
+.ttv-reminder-footer .setting-item-control { justify-content: flex-end; flex-wrap: wrap; }
+.ttv-reminder-footer .mod-warning { margin-right: auto; }
+
+.ttv-settings-reminders .ttv-settings-list .setting-item-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

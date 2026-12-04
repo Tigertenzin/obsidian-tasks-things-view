@@ -46,6 +46,16 @@ export function noteName(path: string): string {
     return file.replace(/\.md$/i, '');
 }
 
+/** Where a task lives: its note's name, or "Reminders · List" for an Apple Reminder. */
+export function sourceName(task: TaskItem): string {
+    return task.reminder ? `Reminders · ${task.reminder.listTitle}` : noteName(task.path);
+}
+
+/** Grouping key for a task's source: one group per note, or per Reminders list. */
+function sourceKey(task: TaskItem): string {
+    return task.reminder ? `reminders://list/${task.reminder.listId}` : task.path;
+}
+
 /** Groups tasks while keeping the order Tasks returned (its sort order). */
 export function groupTasks(tasks: TaskItem[], groupBy: GroupBy, today: Moment): TaskGroup[] {
     if (groupBy === 'none') return tasks.length ? [{ key: 'all', title: '', tasks }] : [];
@@ -75,10 +85,10 @@ function groupKey(
 ): { key: string; title: string; order: number; tone?: TaskGroup['tone'] } {
     switch (groupBy) {
         case 'note':
-            return { key: task.path, title: noteName(task.path), order: 0 };
+            return { key: sourceKey(task), title: sourceName(task), order: 0 };
         case 'heading': {
-            const title = task.heading ? `${noteName(task.path)} › ${task.heading}` : noteName(task.path);
-            return { key: `${task.path}#${task.heading ?? ''}`, title, order: 0 };
+            const title = task.heading ? `${sourceName(task)} › ${task.heading}` : sourceName(task);
+            return { key: `${sourceKey(task)}#${task.heading ?? ''}`, title, order: 0 };
         }
         case 'priority':
             return { key: `p${task.priority}`, title: PRIORITY_TITLES[task.priority], order: task.priority };

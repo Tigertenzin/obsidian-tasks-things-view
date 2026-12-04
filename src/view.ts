@@ -1,8 +1,10 @@
 import { ItemView, Menu, moment, Notice, setIcon, setTooltip, TFile, WorkspaceLeaf } from 'obsidian';
 import type ThingsViewPlugin from './main';
 import type { TaskItem } from './tasksAdapter';
-import type { ViewConfig } from './settings';
-import { displayTitle, groupTasks, isOverdue, noteName, shortDateLabel, visibleTags } from './grouping';
+import { reminderFilterFor, type ViewConfig } from './settings';
+import { displayTitle, groupTasks, isOverdue, shortDateLabel, sourceName, visibleTags } from './grouping';
+import { filterReminders, mergeReminderTasks, reminderToTask, type ReminderFilter } from './reminders';
+import { ICON_ID } from './icon';
 
 export const VIEW_TYPE = 'tasks-things-view';
 
@@ -31,7 +33,7 @@ export class ThingsView extends ItemView {
     }
 
     getIcon(): string {
-        return 'circle-check-big';
+        return ICON_ID;
     }
 
     async onOpen(): Promise<void> {
@@ -79,14 +81,18 @@ export class ThingsView extends ItemView {
             return;
         }
 
-        this.renderHeader(view, result.tasks.length);
-        if (!result.tasks.length) {
+        const filter = this.reminderFilter(view);
+        const tasks = mergeReminderTasks(result.tasks, this.reminderTasks(filter), filter);
+
+        this.renderHeader(view, tasks.length);
+        this.renderRemindersNotice(filter);
+        if (!tasks.length) {
             this.renderMessage(view.id === 'today' ? 'sun' : 'check-circle-2', 'Nothing here.');
             return;
         }
 
         const today = moment();
-        for (const group of groupTasks(result.tasks, view.groupBy, today)) {
+        for (const group of groupTasks(tasks, view.groupBy, today)) {
             const groupEl = this.bodyEl.createDiv({ cls: 'ttv-group' });
             const collapseKey = `${view.id}::${group.key}`;
             if (group.title) {
@@ -108,6 +114,47 @@ export class ThingsView extends ItemView {
             for (const task of group.tasks) this.renderTask(list, task, view, today);
         }
         this.bodyEl.scrollTop = scrollTop;
+    }
+
+    /** The view's reminder filter, or 'none' when reminders are off or unavailable here. */
+    private reminderFilter(view: ViewConfig): ReminderFilter {
+        return this.plugin.remindersActive ? reminderFilterFor(view) : 'none';
+    }
+
+    private reminderTasks(filter: ReminderFilter): TaskItem[] {
+        const client = this.plugin.reminders;
+        if (filter === 'none' || !client.ready) return [];
+        const today = moment().format('YYYY-MM-DD');
+        return filterReminders(client.reminders, filter, this.plugin.settings.remindersHiddenLists, today).map((r) =>
+            reminderToTask(r, (input, format, strict) => moment(input, format, strict)),
+        );
+    }
+
+    /** A one-line note when this view should show reminders but can't. */
+    private renderRemindersNotice(filter: ReminderFilter): void {
+        if (filter === 'none') return;
+        const client = this.plugin.reminders;
+        const { state, access } = client.status;
+        let text: string | null = null;
+        if (state === 'starting' || state === 'installing') text = 'Connecting to Apple Reminders…';
+        else if (state === 'not-installed') text = 'Apple Reminders: install the helper app in settings.';
+        else if (state === 'stopped') text = 'Apple Reminders: the helper app was quit. Click to start it.';
+        else if (state === 'error') text = `Apple Reminders: ${client.status.message ?? 'not available.'}`;
+        else if (state === 'connected' && access !== 'granted') text = 'Apple Reminders: access not allowed yet. Open settings.';
+        if (!text) return;
+        const el = this.bodyEl.createDiv({ cls: 'ttv-reminders-notice' });
+        setIcon(el.createSpan({ cls: 'ttv-reminders-notice-icon' }), 'bell-off');
+        el.createSpan({ text });
+        el.addEventListener('click', () => {
+            if (state === 'stopped' || state === 'error') {
+                client.start();
+                return;
+            }
+            // Open this plugin's settings tab.
+            const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+            setting?.open();
+            setting?.openTabById(this.plugin.manifest.id);
+        });
     }
 
     private renderSwitcher(): void {
@@ -143,7 +190,11 @@ export class ThingsView extends ItemView {
         const actions = this.headerEl.createDiv({ cls: 'ttv-actions' });
         const add = actions.createEl('button', { cls: 'clickable-icon' });
         setIcon(add, 'plus');
-        setTooltip(add, this.plugin.settings.addTarget === 'daily' ? "New task in today's daily note" : 'New task in inbox note');
+        const target = this.plugin.settings.addTarget;
+        setTooltip(
+            add,
+            target === 'daily' ? "New task in today's daily note" : target === 'reminders' && this.plugin.remindersActive ? 'New Apple Reminder' : 'New task in inbox note',
+        );
         add.addEventListener('click', () => this.plugin.addTask());
         add.addEventListener('contextmenu', (evt) => {
             evt.preventDefault();
@@ -153,12 +204,15 @@ export class ThingsView extends ItemView {
             menu.addItem((i) =>
                 i.setTitle("New task in today's daily note").setIcon('calendar-days').setChecked(current === 'daily').onClick(() => this.plugin.addTask('daily')),
             );
+            if (this.plugin.remindersActive) {
+                menu.addItem((i) => i.setTitle('New Apple Reminder').setIcon('bell').setChecked(current === 'reminders').onClick(() => this.plugin.newReminder()));
+            }
             menu.showAtMouseEvent(evt);
         });
         const refresh = actions.createEl('button', { cls: 'clickable-icon' });
         setIcon(refresh, 'refresh-cw');
         setTooltip(refresh, 'Refresh');
-        refresh.addEventListener('click', () => this.render());
+        refresh.addEventListener('click', () => this.plugin.refresh());
     }
 
     private renderMessage(icon: string, text: string, isError = false): void {
@@ -191,8 +245,9 @@ export class ThingsView extends ItemView {
         });
 
         const content = row.createDiv({ cls: 'ttv-content' });
-        const title = displayTitle(task.description) || task.description;
+        const title = task.reminder ? task.description || '(untitled reminder)' : displayTitle(task.description) || task.description;
         content.createDiv({ cls: 'ttv-task-title', text: title });
+        if (task.reminder) row.addClass('is-reminder');
 
         const meta = content.createDiv({ cls: 'ttv-meta' });
         this.renderPriorityChip(meta, task);
@@ -202,20 +257,33 @@ export class ThingsView extends ItemView {
             setIcon(r, 'repeat');
             setTooltip(r, task.recurrence);
         }
+        if (task.reminder?.notes) {
+            const n = meta.createSpan({ cls: 'ttv-chip ttv-chip-icon' });
+            setIcon(n, 'sticky-note');
+            setTooltip(n, task.reminder.notes);
+        }
         if (s.showNoteName && view.groupBy !== 'note' && view.groupBy !== 'heading') {
             const note = meta.createSpan({ cls: 'ttv-chip ttv-chip-note' });
-            setIcon(note.createSpan({ cls: 'ttv-chip-glyph' }), 'file-text');
-            note.createSpan({ text: noteName(task.path) });
+            if (task.reminder) {
+                const dot = note.createSpan({ cls: 'ttv-chip-glyph ttv-list-dot' });
+                if (task.reminder.listColor) dot.style.setProperty('--ttv-list-color', task.reminder.listColor);
+            } else {
+                setIcon(note.createSpan({ cls: 'ttv-chip-glyph' }), 'file-text');
+            }
+            note.createSpan({ text: sourceName(task) });
         }
         for (const tag of visibleTags(task.tags, this.plugin.hiddenTags())) {
             meta.createSpan({ cls: 'ttv-chip ttv-chip-tag', text: tag.replace(/^#/, '') });
         }
         if (!meta.childElementCount) meta.remove();
 
-        row.addEventListener('click', (e) => this.openTask(task, e.ctrlKey || e.metaKey));
+        row.addEventListener('click', (e) => {
+            if (task.reminder) this.plugin.editTask(task);
+            else this.openTask(task, e.ctrlKey || e.metaKey);
+        });
         row.addEventListener('dblclick', (e) => {
             e.preventDefault();
-            this.plugin.editTask(task);
+            if (!task.reminder) this.plugin.editTask(task);
         });
         row.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -239,7 +307,7 @@ export class ThingsView extends ItemView {
         // Scheduled (when you plan to do it), due (deadline), and a start
         // date only while it is still in the future ("not before").
         if (task.scheduled) this.dateChip(meta, task.scheduled, 'calendar', 'Scheduled', today, false);
-        if (task.due) this.dateChip(meta, task.due, 'flag', 'Due', today, true);
+        if (task.due) this.dateChip(meta, task.due, 'flag', 'Due', today, true, '', task.reminder?.dueTime !== undefined);
         if (task.start && task.start.isAfter(today, 'day')) {
             this.dateChip(meta, task.start, 'play', 'Starts', today, false, 'Starts ');
         }
@@ -253,14 +321,15 @@ export class ThingsView extends ItemView {
         today: moment.Moment,
         isDeadline: boolean,
         prefix = '',
+        withTime = false,
     ): void {
         const chip = meta.createSpan({ cls: 'ttv-chip ttv-chip-date' });
         if (isDeadline) chip.addClass('is-deadline');
         if (isDeadline && isOverdue(date, today)) chip.addClass('is-overdue');
         else if (date.isSame(today, 'day')) chip.addClass('is-today');
         setIcon(chip.createSpan({ cls: 'ttv-chip-glyph' }), icon);
-        chip.createSpan({ text: prefix + shortDateLabel(date, today) });
-        setTooltip(chip, `${label} ${date.format('dddd, MMMM D, YYYY')}`);
+        chip.createSpan({ text: prefix + shortDateLabel(date, today) + (withTime ? ` ${date.format('LT')}` : '') });
+        setTooltip(chip, `${label} ${date.format(withTime ? 'dddd, MMMM D, YYYY, LT' : 'dddd, MMMM D, YYYY')}`);
     }
 
     private onCheck(row: HTMLElement, check: HTMLInputElement, task: TaskItem): void {
@@ -303,7 +372,28 @@ export class ThingsView extends ItemView {
         await leaf.openFile(file, { eState: { line: task.lineNumber }, active: true });
     }
 
+    private showReminderMenu(e: MouseEvent, task: TaskItem): void {
+        const r = task.reminder;
+        if (!r) return;
+        const menu = new Menu();
+        menu.addItem((i) => i.setTitle('Edit reminder…').setIcon('pencil').onClick(() => this.plugin.editReminder(r)));
+        menu.addItem((i) =>
+            i
+                .setTitle(r.completed ? 'Mark as not completed' : 'Mark as completed')
+                .setIcon(r.completed ? 'circle' : 'circle-check')
+                .onClick(() => void this.plugin.setReminderCompleted(r, !r.completed)),
+        );
+        menu.addSeparator();
+        menu.addItem((i) => i.setTitle('Open in Reminders').setIcon('external-link').onClick(() => void this.plugin.reminders.openInRemindersApp(r)));
+        menu.addItem((i) => i.setTitle('Delete reminder').setIcon('trash-2').setWarning(true).onClick(() => void this.plugin.deleteReminder(r)));
+        menu.showAtMouseEvent(e);
+    }
+
     private showMenu(e: MouseEvent, task: TaskItem): void {
+        if (task.reminder) {
+            this.showReminderMenu(e, task);
+            return;
+        }
         const menu = new Menu();
         menu.addItem((i) =>
             i

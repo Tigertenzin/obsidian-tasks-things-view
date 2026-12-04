@@ -1,11 +1,13 @@
 import { App, PluginSettingTab, Setting, setIcon } from 'obsidian';
 import type ThingsViewPlugin from './main';
 import { GROUP_BY_LABELS, type GroupBy } from './grouping';
-import { DEFAULT_VIEWS, type ViewConfig } from './defaults';
-export { DEFAULT_VIEWS, upgradeDefaultQueries, type ViewConfig } from './defaults';
+import { DEFAULT_VIEWS, reminderFilterFor, type ViewConfig } from './defaults';
+import { REMINDER_FILTER_LABELS, type ReminderFilter } from './reminders';
+import { RemindersClient } from './remindersClient';
+export { DEFAULT_VIEWS, reminderFilterFor, upgradeDefaultQueries, type ViewConfig } from './defaults';
 
 /** Where "New task" puts tasks. */
-export type AddTarget = 'inbox' | 'daily';
+export type AddTarget = 'inbox' | 'daily' | 'reminders';
 
 export interface ThingsViewSettings {
     views: ViewConfig[];
@@ -27,6 +29,12 @@ export interface ThingsViewSettings {
     hiddenStatuses: string[];
     /** How long a checked task lingers before it is written and leaves the list. */
     completeDelayMs: number;
+    /** Show Apple Reminders (macOS desktop only, through the helper app). */
+    remindersEnabled: boolean;
+    /** Reminders list ids left out of every view. */
+    remindersHiddenLists: string[];
+    /** List for new reminders ('' = the Reminders app's default list). */
+    remindersDefaultList: string;
 }
 
 export const DEFAULT_SETTINGS: ThingsViewSettings = {
@@ -41,6 +49,9 @@ export const DEFAULT_SETTINGS: ThingsViewSettings = {
     showNoteName: true,
     hiddenStatuses: [],
     completeDelayMs: 700,
+    remindersEnabled: false,
+    remindersHiddenLists: [],
+    remindersDefaultList: '',
 };
 
 const STATUS_TYPE_LABELS: Record<string, string> = {
@@ -58,6 +69,8 @@ export function newViewId(): string {
 
 export class ThingsViewSettingTab extends PluginSettingTab {
     private expanded = new Set<string>();
+    private remindersEl: HTMLElement | null = null;
+    private unsubscribe: (() => void) | null = null;
 
     constructor(
         app: App,
@@ -71,7 +84,14 @@ export class ThingsViewSettingTab extends PluginSettingTab {
         void this.plugin.reloadTasksSettings().then((changed) => {
             if (changed) this.render();
         });
+        this.unsubscribe?.();
+        this.unsubscribe = this.plugin.reminders.subscribe(() => this.renderReminders());
         this.render();
+    }
+
+    hide(): void {
+        this.unsubscribe?.();
+        this.unsubscribe = null;
     }
 
     private render(): void {
@@ -88,17 +108,15 @@ export class ThingsViewSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('New tasks go to')
-            .setDesc('Where the + button and "New task" put tasks. Right-click + to pick the other one for a single task.')
-            .addDropdown((d) =>
-                d
-                    .addOption('inbox', 'Inbox note')
-                    .addOption('daily', "Today's daily note")
-                    .setValue(s.addTarget)
-                    .onChange(async (v) => {
-                        s.addTarget = v === 'daily' ? 'daily' : 'inbox';
-                        await this.plugin.saveSettings(false);
-                    }),
-            );
+            .setDesc('Where the + button and "New task" put tasks. Right-click + to pick another one for a single task.')
+            .addDropdown((d) => {
+                d.addOption('inbox', 'Inbox note').addOption('daily', "Today's daily note");
+                if (RemindersClient.supported && s.remindersEnabled) d.addOption('reminders', 'Apple Reminders');
+                d.setValue(s.addTarget).onChange(async (v) => {
+                    s.addTarget = v === 'daily' || v === 'reminders' ? v : 'inbox';
+                    await this.plugin.saveSettings(false);
+                });
+            });
 
         new Setting(containerEl)
             .setName('Inbox note')
@@ -205,6 +223,17 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                         await this.plugin.saveSettings(false);
                     }),
                 );
+        }
+
+        if (RemindersClient.supported) {
+            new Setting(containerEl)
+                .setName('Apple Reminders')
+                .setDesc('Shows your reminders alongside your tasks, on this Mac only. A small helper app reads and saves them; it runs while Obsidian is open.')
+                .setHeading();
+            this.remindersEl = containerEl.createDiv({ cls: 'ttv-settings-reminders' });
+            this.renderReminders();
+        } else {
+            this.remindersEl = null;
         }
 
         new Setting(containerEl)
@@ -328,6 +357,19 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             });
         });
 
+        if (RemindersClient.supported && s.remindersEnabled) {
+            new Setting(box)
+                .setName('Apple Reminders')
+                .setDesc('Which reminders this view shows besides its tasks.')
+                .addDropdown((d) => {
+                    for (const [value, label] of Object.entries(REMINDER_FILTER_LABELS)) d.addOption(value, label);
+                    d.setValue(reminderFilterFor(view)).onChange(async (v) => {
+                        view.reminders = v as ReminderFilter;
+                        await this.plugin.saveSettings();
+                    });
+                });
+        }
+
         const querySetting = new Setting(box)
             .setName('Tasks query')
             .setDesc('Filters, sorting and limits, one per line. Grouping is set above, so "group by" lines are not needed.');
@@ -348,5 +390,117 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             });
         });
         validate(view.query);
+    }
+
+    /** The Apple Reminders section; redrawn on its own when the helper's status changes. */
+    private renderReminders(): void {
+        const el = this.remindersEl;
+        if (!el) return;
+        el.empty();
+        const s = this.plugin.settings;
+        const client = this.plugin.reminders;
+
+        new Setting(el)
+            .setName('Show Apple Reminders')
+            .setDesc('Today, Upcoming, Anytime and Logbook include matching reminders. Choose per view under Views.')
+            .addToggle((t) =>
+                t.setValue(s.remindersEnabled).onChange(async (v) => {
+                    s.remindersEnabled = v;
+                    if (!v && s.addTarget === 'reminders') s.addTarget = 'inbox';
+                    await this.plugin.saveSettings();
+                    if (v) client.start();
+                    else client.stop();
+                    this.render();
+                }),
+            );
+        if (!s.remindersEnabled) return;
+
+        const status = client.status;
+        const row = new Setting(el).setName('Helper app');
+        const run = (label: string, action: () => Promise<unknown> | void, cta = false) =>
+            row.addButton((b) => {
+                b.setButtonText(label).onClick(async () => {
+                    b.setDisabled(true);
+                    try {
+                        await action();
+                    } catch {
+                        // The status line shows what went wrong.
+                    } finally {
+                        b.setDisabled(false);
+                    }
+                });
+                if (cta) b.setCta();
+            });
+
+        switch (status.state) {
+            case 'not-installed':
+                row.setDesc('Not installed. It is downloaded from this plugin\'s GitHub release and checked before it is installed.');
+                run('Download and install', () => client.install(), true);
+                break;
+            case 'installing':
+                row.setDesc('Installing…');
+                break;
+            case 'starting':
+                row.setDesc('Starting…');
+                break;
+            case 'stopped':
+                row.setDesc('Stopped from its menu bar icon.');
+                run('Start', () => client.start(), true);
+                break;
+            case 'error':
+                row.setDesc(status.message ?? 'Something went wrong.');
+                run('Try again', () => {
+                    client.stop();
+                    client.start();
+                });
+                if (client.isInstalled()) run('Reinstall', () => client.install());
+                break;
+            case 'connected':
+                if (status.access === 'granted') {
+                    const open = client.reminders.filter((r) => !r.completed).length;
+                    row.setDesc(`Running (version ${status.version}). ${open} open reminder${open === 1 ? '' : 's'} in ${client.lists.length} list${client.lists.length === 1 ? '' : 's'}.`);
+                    run('Show helper window', () => client.showHelperWindow());
+                } else if (status.access === 'notDetermined') {
+                    row.setDesc('Waiting for you to allow Reminders access.');
+                    run('Allow access', () => client.requestAccess(), true);
+                } else {
+                    row.setDesc('Reminders access is turned off for the helper. Turn on "Tasks Things View Helper" under Privacy & Security → Reminders.');
+                    run('Open Privacy Settings', () => client.openPrivacySettings(), true);
+                }
+                if (client.updateAvailable) run('Update helper', () => client.install());
+                break;
+            default:
+                row.setDesc('Off.');
+                run('Start', () => client.start());
+        }
+
+        if (!client.ready || !client.lists.length) return;
+
+        new Setting(el)
+            .setName('List for new reminders')
+            .addDropdown((d) => {
+                d.addOption('', 'Reminders default');
+                for (const list of client.lists) if (list.writable) d.addOption(list.id, list.title);
+                d.setValue(client.lists.some((l) => l.id === s.remindersDefaultList) ? s.remindersDefaultList : '').onChange(async (v) => {
+                    s.remindersDefaultList = v;
+                    await this.plugin.saveSettings(false);
+                });
+            });
+
+        new Setting(el).setName('Lists to show').setDesc('Turn a list off to leave its reminders out of every view.');
+        for (const list of client.lists) {
+            const setting = new Setting(el).setName(list.title).addToggle((t) =>
+                t.setValue(!s.remindersHiddenLists.includes(list.id)).onChange(async (show) => {
+                    s.remindersHiddenLists = s.remindersHiddenLists.filter((id) => id !== list.id);
+                    if (!show) s.remindersHiddenLists.push(list.id);
+                    await this.plugin.saveSettings();
+                }),
+            );
+            setting.settingEl.addClass('ttv-settings-list');
+            const dot = createSpan({ cls: 'ttv-list-dot' });
+            if (list.color) dot.style.setProperty('--ttv-list-color', list.color);
+            setting.nameEl.prepend(dot);
+            if (list.source) setting.setDesc(list.source);
+        }
     }
 }
