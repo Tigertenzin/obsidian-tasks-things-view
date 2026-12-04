@@ -56,8 +56,12 @@ function sourceKey(task: TaskItem): string {
     return task.reminder ? `reminders://list/${task.reminder.listId}` : task.path;
 }
 
-/** Groups tasks while keeping the order Tasks returned (its sort order). */
-export function groupTasks(tasks: TaskItem[], groupBy: GroupBy, today: Moment): TaskGroup[] {
+/**
+ * Groups tasks while keeping the order Tasks returned (its sort order).
+ * `extraDays` (for date groupings) adds empty groups for those days, so a day
+ * with calendar events but no tasks still gets its header.
+ */
+export function groupTasks(tasks: TaskItem[], groupBy: GroupBy, today: Moment, extraDays: readonly Moment[] = []): TaskGroup[] {
     if (groupBy === 'none') return tasks.length ? [{ key: 'all', title: '', tasks }] : [];
 
     const groups = new Map<string, TaskGroup & { order: number }>();
@@ -69,6 +73,12 @@ export function groupTasks(tasks: TaskItem[], groupBy: GroupBy, today: Moment): 
             groups.set(key, group);
         }
         group.tasks.push(task);
+    }
+    if (groupBy === 'date' || groupBy === 'dueDate') {
+        for (const day of extraDays) {
+            const bucket = dateBucket(day, today);
+            if (!groups.has(bucket.key)) groups.set(bucket.key, { ...bucket, tasks: [] });
+        }
     }
     // Date-like groups sort by their order; others keep first-seen order.
     const list = [...groups.values()];

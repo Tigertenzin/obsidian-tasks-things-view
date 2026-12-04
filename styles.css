@@ -310,3 +310,58 @@
     gap: 8px;
 }
 .ttv-group-dot { width: 7px; height: 7px; margin: 0 3px 0 1px; }
+
+/* ---------- Calendar events ---------- */
+.ttv-events {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 2px 6px 8px;
+    padding: 5px 4px;
+    border-radius: var(--ttv-radius);
+    background: var(--background-secondary);
+}
+.ttv-events-day { margin: 4px 6px 4px; background: transparent; padding: 0 0 2px; }
+.ttv-group.is-collapsed .ttv-events { display: none; }
+.ttv-event {
+    display: grid;
+    grid-template-columns: minmax(52px, max-content) 3px 1fr;
+    align-items: start;
+    gap: 8px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    line-height: 1.3;
+}
+.ttv-event:hover { background: var(--background-modifier-hover); }
+.ttv-event-time {
+    color: var(--ttv-muted);
+    font-size: var(--font-ui-smaller);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+    padding-top: 1px;
+}
+.ttv-event-bar {
+    align-self: stretch;
+    min-height: 14px;
+    border-radius: 2px;
+    background: var(--ttv-list-color, var(--interactive-accent));
+}
+.ttv-event-body { min-width: 0; }
+.ttv-event-title { overflow-wrap: anywhere; }
+.ttv-event .ttv-meta { margin-top: 1px; }
+.ttv-event-join {
+    color: var(--ttv-accent);
+    text-decoration: none;
+    font-weight: 600;
+}
+.ttv-event-join:hover { text-decoration: underline; }
+.ttv-event.is-past { opacity: 0.5; }
+.ttv-event.is-declined .ttv-event-title { text-decoration: line-through; color: var(--ttv-faint); }
+.ttv-settings-source {
+    margin: 14px 0 2px;
+    font-size: var(--font-ui-smaller);
+    font-weight: 600;
+    color: var(--text-muted);
+}

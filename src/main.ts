@@ -76,14 +76,22 @@ export default class ThingsViewPlugin extends Plugin {
                 if (day !== this.lastDay) {
                     this.lastDay = day;
                     this.refreshViews();
+                    // The 7-day window of events moves on.
+                    if (this.calendarActive) void this.reminders.reload().catch(() => undefined);
                 }
             }, 60_000),
+        );
+        // Dim events once they're over.
+        this.registerInterval(
+            window.setInterval(() => {
+                if (this.calendarActive) this.refreshViews();
+            }, 5 * 60_000),
         );
 
         this.app.workspace.onLayoutReady(async () => {
             await this.loadTasksSettings();
             this.refreshViews();
-            if (this.settings.remindersEnabled) this.reminders.start();
+            this.syncHelper();
         });
     }
 
@@ -98,12 +106,29 @@ export default class ThingsViewPlugin extends Plugin {
         return this.settings.remindersEnabled && RemindersClient.supported;
     }
 
+    /** Calendar events are turned on and this is desktop macOS. */
+    get calendarActive(): boolean {
+        return this.settings.calendarEnabled && RemindersClient.supported;
+    }
+
+    /** Starts, refreshes or stops the helper to match what is turned on. */
+    syncHelper(): void {
+        if (!RemindersClient.supported) return;
+        this.reminders.wants = { reminders: this.settings.remindersEnabled, calendar: this.settings.calendarEnabled };
+        if (!this.remindersActive && !this.calendarActive) {
+            this.reminders.stop();
+            return;
+        }
+        if (this.reminders.status.state === 'connected') void this.reminders.connectAgain();
+        else this.reminders.start();
+    }
+
     /** Refresh button and command: re-read notes and reminders. */
     refresh(): void {
         this.refreshViews();
-        if (this.remindersActive) {
+        if (this.remindersActive || this.calendarActive) {
             if (this.reminders.status.state === 'connected') void this.reminders.reload().catch(() => undefined);
-            else if (this.reminders.status.state !== 'stopped') this.reminders.start();
+            else if (this.reminders.status.state !== 'stopped') this.syncHelper();
         }
     }
 
@@ -113,6 +138,8 @@ export default class ThingsViewPlugin extends Plugin {
         if (this.settings.addTarget !== 'daily' && this.settings.addTarget !== 'reminders') this.settings.addTarget = 'inbox';
         if (!Array.isArray(this.settings.remindersHiddenLists)) this.settings.remindersHiddenLists = [];
         if (this.settings.remindersMoveAction !== 'delete') this.settings.remindersMoveAction = 'complete';
+        if (!this.settings.calendarOverrides || typeof this.settings.calendarOverrides !== 'object') this.settings.calendarOverrides = {};
+        this.settings.calendarOverrides = { ...this.settings.calendarOverrides };
         if (!Array.isArray(this.settings.hiddenStatuses)) this.settings.hiddenStatuses = [];
         if (!Array.isArray(this.settings.views) || !this.settings.views.length) {
             this.settings.views = structuredClone(DEFAULT_VIEWS);

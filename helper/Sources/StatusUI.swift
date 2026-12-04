@@ -36,10 +36,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(info("Reminders access: not allowed"))
             menu.addItem(action("Open Privacy Settings…", #selector(openPrivacy)))
         }
+        switch CalendarStore.access {
+        case "granted":
+            menu.addItem(info("Calendar access: allowed"))
+        case "notDetermined":
+            break // Asked for only when calendar events are turned on in Obsidian.
+        default:
+            menu.addItem(info("Calendar access: not allowed"))
+            menu.addItem(action("Open Calendar Privacy Settings…", #selector(openCalendarPrivacy)))
+        }
         let n = app.clientCount
         menu.addItem(info(n == 0 ? "Obsidian: not connected" : n == 1 ? "Obsidian: connected" : "Obsidian: \(n) windows connected"))
         menu.addItem(.separator())
-        menu.addItem(action("Show Reminders…", #selector(showBrowser), key: "r"))
+        menu.addItem(action("Show Reminders and Events…", #selector(showBrowser), key: "r"))
         menu.addItem(.separator())
         menu.addItem(action("Quit", #selector(quit), key: "q"))
     }
@@ -58,6 +67,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func requestAccess() { app.requestAccess() }
     @objc private func openPrivacy() { AppDelegate.openPrivacySettings() }
+    @objc private func openCalendarPrivacy() { AppDelegate.openPrivacySettings(calendars: true) }
     @objc private func showBrowser() { app.showBrowser() }
     @objc private func quit() { app.quitByUser() }
 }
@@ -77,7 +87,30 @@ struct ReminderRow: Identifiable {
     let notes: String
 }
 
+struct EventRow: Identifiable {
+    let id: String
+    let title: String
+    let time: String
+    let calendar: String
+    let color: Color
+    let location: String?
+    let dimmed: Bool
+}
+
+struct EventDay: Identifiable {
+    let id: String
+    let title: String
+    let events: [EventRow]
+}
+
+enum BrowserTab: String {
+    case reminders, calendar
+}
+
 final class BrowserModel: ObservableObject {
+    @Published var tab = BrowserTab.reminders { didSet { reload() } }
+    @Published var calendarAccess = CalendarStore.access
+    @Published var days: [EventDay] = []
     @Published var access = ReminderStore.access
     @Published var rows: [ReminderRow] = []
     @Published var showCompleted = false { didSet { reload() } }
@@ -89,6 +122,10 @@ final class BrowserModel: ObservableObject {
     init(app: AppDelegate) { self.app = app }
 
     func reload() {
+        if tab == .calendar {
+            reloadEvents()
+            return
+        }
         let showCompleted = self.showCompleted
         app.store.queue.async {
             let access = ReminderStore.access
@@ -131,6 +168,72 @@ final class BrowserModel: ObservableObject {
     }
 
     func requestAccess() { app.requestAccess() }
+
+    func requestCalendarAccess() {
+        app.calendar.queue.async { self.app.calendar.requestAccess { _ in DispatchQueue.main.async { self.reload() } } }
+    }
+
+    /// The next 7 days, as Obsidian shows them (declined and cancelled events dimmed).
+    private func reloadEvents() {
+        app.calendar.queue.async {
+            let access = CalendarStore.access
+            var days: [EventDay] = []
+            var failure: String?
+            if access == "granted" {
+                do {
+                    let cal = Calendar.current
+                    let start = cal.startOfDay(for: Date())
+                    let end = cal.date(byAdding: .day, value: 7, to: start)!
+                    let raw = try self.app.calendar.events(from: start, to: end)
+                    days = Self.group(raw, from: start)
+                } catch let e as HelperError {
+                    failure = e.message
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            DispatchQueue.main.async {
+                self.calendarAccess = access
+                self.days = days
+                self.error = failure
+                self.loadedAt = Date()
+            }
+        }
+    }
+
+    private static func group(_ raw: [[String: Any]], from start: Date) -> [EventDay] {
+        let cal = Calendar.current
+        let iso = ISO8601DateFormatter()
+        let time = DateFormatter()
+        time.timeStyle = .short
+        time.dateStyle = .none
+        let dayTitle = DateFormatter()
+        dayTitle.setLocalizedDateFormatFromTemplate("EEEE MMM d")
+        var out: [EventDay] = []
+        for offset in 0..<7 {
+            let day = cal.date(byAdding: .day, value: offset, to: start)!
+            let next = cal.date(byAdding: .day, value: 1, to: day)!
+            let rows: [EventRow] = raw.compactMap { d in
+                guard let s = (d["start"] as? String).flatMap(iso.date(from:)),
+                      let e = (d["end"] as? String).flatMap(iso.date(from:)),
+                      s < next, e > day || (s == e && s >= day) else { return nil }
+                let allDay = d["allDay"] as? Bool ?? false
+                return EventRow(
+                    id: (d["id"] as? String ?? UUID().uuidString) + "@\(offset)",
+                    title: d["title"] as? String ?? "",
+                    time: allDay ? "All day" : s < day ? "Continues" : time.string(from: s),
+                    calendar: d["calendarTitle"] as? String ?? "",
+                    color: Color(hexString: d["color"] as? String ?? ""),
+                    location: d["location"] as? String,
+                    dimmed: (d["declined"] as? Bool ?? false) || (d["canceled"] as? Bool ?? false)
+                )
+            }
+            if rows.isEmpty { continue }
+            let title = offset == 0 ? "Today" : offset == 1 ? "Tomorrow" : dayTitle.string(from: day)
+            out.append(EventDay(id: String(offset), title: title, events: rows))
+        }
+        return out
+    }
 
     private static func row(_ d: [String: Any]) -> ReminderRow {
         let dueDate = d["dueDate"] as? String
@@ -183,8 +286,20 @@ struct BrowserView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            Picker("", selection: $model.tab) {
+                Text("Reminders").tag(BrowserTab.reminders)
+                Text("Calendar (7 days)").tag(BrowserTab.calendar)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
             Divider()
-            content
+            if model.tab == .calendar {
+                calendarContent
+            } else {
+                content
+            }
         }
         .frame(minWidth: 360, minHeight: 420)
     }
@@ -195,13 +310,15 @@ struct BrowserView: View {
                 .resizable()
                 .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Reminders seen by Tasks Things View").font(.headline)
+                Text(model.tab == .calendar ? "Events seen by Tasks Things View" : "Reminders seen by Tasks Things View").font(.headline)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Toggle("Completed", isOn: $model.showCompleted)
-                .toggleStyle(.checkbox)
-                .font(.caption)
+            if model.tab == .reminders {
+                Toggle("Completed", isOn: $model.showCompleted)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+            }
             Button {
                 model.reload()
             } label: {
@@ -214,6 +331,11 @@ struct BrowserView: View {
     }
 
     private var subtitle: String {
+        if model.tab == .calendar {
+            guard model.calendarAccess == "granted" else { return "No access to Calendar yet" }
+            let count = model.days.reduce(0) { $0 + $1.events.count }
+            return "\(count) event\(count == 1 ? "" : "s") in the next 7 days, from every calendar"
+        }
         guard model.access == "granted" else { return "No access to Reminders yet" }
         let open = model.rows.filter { !$0.completed }.count
         let lists = Set(model.rows.map(\.list)).count
@@ -261,6 +383,55 @@ struct BrowserView: View {
                 }
                 .listStyle(.inset)
             }
+        }
+    }
+}
+
+extension BrowserView {
+    @ViewBuilder var calendarContent: some View {
+        if model.calendarAccess != "granted" {
+            VStack(spacing: 12) {
+                Image(systemName: "calendar").font(.system(size: 28)).foregroundStyle(.secondary)
+                Text(model.calendarAccess == "notDetermined"
+                     ? "Turn on calendar events in Obsidian (Tasks Things View settings), or allow access here."
+                     : "Calendar access is turned off for this helper.")
+                    .multilineTextAlignment(.center)
+                if model.calendarAccess == "notDetermined" {
+                    Button("Allow Calendar Access…") { model.requestCalendarAccess() }
+                } else {
+                    Button("Open Privacy Settings…") { AppDelegate.openPrivacySettings(calendars: true) }
+                }
+            }
+            .padding(30)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let error = model.error {
+            Text(error).foregroundStyle(.red).padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(model.days) { day in
+                    Section(day.title) {
+                        ForEach(day.events) { event in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(event.time)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 64, alignment: .trailing)
+                                RoundedRectangle(cornerRadius: 1.5).fill(event.color).frame(width: 3, height: 14)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(event.title.isEmpty ? "(untitled)" : event.title)
+                                        .strikethrough(event.dimmed)
+                                    Text([event.calendar, event.location].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .opacity(event.dimmed ? 0.5 : 1)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
         }
     }
 }

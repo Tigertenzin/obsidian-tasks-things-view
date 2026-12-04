@@ -4,6 +4,7 @@ import { GROUP_BY_LABELS, type GroupBy } from './grouping';
 import { DEFAULT_VIEWS, reminderFilterFor, type ViewConfig } from './defaults';
 import { REMINDER_FILTER_LABELS, type ReminderFilter } from './reminders';
 import { RemindersClient } from './remindersClient';
+import { isCalendarShown } from './calendar';
 export { DEFAULT_VIEWS, reminderFilterFor, upgradeDefaultQueries, type ViewConfig } from './defaults';
 
 /** Where "New task" puts tasks. */
@@ -37,6 +38,15 @@ export interface ThingsViewSettings {
     remindersDefaultList: string;
     /** What "Move to note" does with the reminder once the task is written. */
     remindersMoveAction: ReminderMoveAction;
+    /** Show calendar events (macOS desktop only, through the helper app; read-only). */
+    calendarEnabled: boolean;
+    calendarInToday: boolean;
+    calendarInUpcoming: boolean;
+    calendarShowLocation: boolean;
+    calendarShowLinks: boolean;
+    calendarShowDeclined: boolean;
+    /** Calendar id → shown, where it differs from the default (holidays hidden, others shown). */
+    calendarOverrides: Record<string, boolean>;
 }
 
 /** After a reminder is moved into a note: complete it (dated today) or delete it. */
@@ -58,6 +68,13 @@ export const DEFAULT_SETTINGS: ThingsViewSettings = {
     remindersHiddenLists: [],
     remindersDefaultList: '',
     remindersMoveAction: 'complete',
+    calendarEnabled: false,
+    calendarInToday: true,
+    calendarInUpcoming: true,
+    calendarShowLocation: true,
+    calendarShowLinks: true,
+    calendarShowDeclined: false,
+    calendarOverrides: {},
 };
 
 const STATUS_TYPE_LABELS: Record<string, string> = {
@@ -233,8 +250,8 @@ export class ThingsViewSettingTab extends PluginSettingTab {
 
         if (RemindersClient.supported) {
             new Setting(containerEl)
-                .setName('Apple Reminders')
-                .setDesc('Shows your reminders alongside your tasks, on this Mac only. A small helper app reads and saves them; it runs while Obsidian is open.')
+                .setName('Apple Reminders and Calendar')
+                .setDesc('Shows your reminders and calendar events alongside your tasks, on this Mac only. A small helper app reads them; it runs while Obsidian is open.')
                 .setHeading();
             this.remindersEl = containerEl.createDiv({ cls: 'ttv-settings-reminders' });
             this.renderReminders();
@@ -398,13 +415,18 @@ export class ThingsViewSettingTab extends PluginSettingTab {
         validate(view.query);
     }
 
-    /** The Apple Reminders section; redrawn on its own when the helper's status changes. */
+    /** The Reminders and Calendar section; redrawn on its own when the helper's status changes. */
     private renderReminders(): void {
         const el = this.remindersEl;
         if (!el) return;
         el.empty();
         const s = this.plugin.settings;
         const client = this.plugin.reminders;
+        const changed = async () => {
+            await this.plugin.saveSettings();
+            this.plugin.syncHelper();
+            this.render();
+        };
 
         new Setting(el)
             .setName('Show Apple Reminders')
@@ -413,18 +435,24 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                 t.setValue(s.remindersEnabled).onChange(async (v) => {
                     s.remindersEnabled = v;
                     if (!v && s.addTarget === 'reminders') s.addTarget = 'inbox';
-                    await this.plugin.saveSettings();
-                    if (v) client.start();
-                    else client.stop();
-                    this.render();
+                    await changed();
                 }),
             );
-        if (!s.remindersEnabled) return;
+        new Setting(el)
+            .setName('Show calendar events')
+            .setDesc('Events from the calendars in the Calendar app (iCloud, Google, Exchange…), read-only: a box at the top of Today, and in each of the next 7 days in Upcoming. Click an event to open it in Calendar.')
+            .addToggle((t) =>
+                t.setValue(s.calendarEnabled).onChange(async (v) => {
+                    s.calendarEnabled = v;
+                    await changed();
+                }),
+            );
+        if (!s.remindersEnabled && !s.calendarEnabled) return;
 
         const status = client.status;
         const row = new Setting(el).setName('Helper app');
-        const run = (label: string, action: () => Promise<unknown> | void, cta = false) =>
-            row.addButton((b) => {
+        const run = (target: Setting, label: string, action: () => Promise<unknown> | void, cta = false) =>
+            target.addButton((b) => {
                 b.setButtonText(label).onClick(async () => {
                     b.setDisabled(true);
                     try {
@@ -440,8 +468,8 @@ export class ThingsViewSettingTab extends PluginSettingTab {
 
         switch (status.state) {
             case 'not-installed':
-                row.setDesc('Not installed. It is downloaded from this plugin\'s GitHub release and checked before it is installed.');
-                run('Download and install', () => client.install(), true);
+                row.setDesc("Not installed. It is downloaded from this plugin's GitHub release and checked before it is installed.");
+                run(row, 'Download and install', () => client.install(), true);
                 break;
             case 'installing':
                 row.setDesc('Installing…');
@@ -451,33 +479,46 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                 break;
             case 'stopped':
                 row.setDesc('Stopped from its menu bar icon.');
-                run('Start', () => client.start(), true);
+                run(row, 'Start', () => client.start(), true);
                 break;
             case 'error':
                 row.setDesc(status.message ?? 'Something went wrong.');
-                run('Try again', () => {
+                run(row, 'Try again', () => {
                     client.stop();
-                    client.start();
+                    this.plugin.syncHelper();
                 });
-                if (client.isInstalled()) run('Reinstall', () => client.install());
+                if (client.isInstalled()) run(row, 'Reinstall', () => client.install());
                 break;
             case 'connected':
-                if (status.access === 'granted') {
-                    const open = client.reminders.filter((r) => !r.completed).length;
-                    row.setDesc(`Running (version ${status.version}). ${open} open reminder${open === 1 ? '' : 's'} in ${client.lists.length} list${client.lists.length === 1 ? '' : 's'}.`);
-                    run('Show helper window', () => client.showHelperWindow());
-                } else if (status.access === 'notDetermined') {
-                    row.setDesc('Waiting for you to allow Reminders access.');
-                    run('Allow access', () => client.requestAccess(), true);
-                } else {
-                    row.setDesc('Reminders access is turned off for the helper. Turn on "Tasks Things View Helper" under Privacy & Security → Reminders.');
-                    run('Open Privacy Settings', () => client.openPrivacySettings(), true);
-                }
-                if (client.updateAvailable) run('Update helper', () => client.install());
+                row.setDesc(`Running (version ${status.version}).`);
+                run(row, 'Show helper window', () => client.showHelperWindow());
+                if (client.updateAvailable) run(row, 'Update helper', () => client.install(), s.calendarEnabled && !client.supportsCalendar);
                 break;
             default:
                 row.setDesc('Off.');
-                run('Start', () => client.start());
+                run(row, 'Start', () => this.plugin.syncHelper());
+        }
+        if (status.state !== 'connected') return;
+
+        if (s.remindersEnabled) this.renderReminderOptions(el, run);
+        if (s.calendarEnabled) this.renderCalendarOptions(el, run);
+    }
+
+    private renderReminderOptions(el: HTMLElement, run: (target: Setting, label: string, action: () => Promise<unknown> | void, cta?: boolean) => void): void {
+        const s = this.plugin.settings;
+        const client = this.plugin.reminders;
+        const status = client.status;
+        new Setting(el).setName('Reminders').setHeading();
+        const access = new Setting(el).setName('Access');
+        if (status.access === 'granted') {
+            const open = client.reminders.filter((r) => !r.completed).length;
+            access.setDesc(`Allowed. ${open} open reminder${open === 1 ? '' : 's'} in ${client.lists.length} list${client.lists.length === 1 ? '' : 's'}.`);
+        } else if (status.access === 'notDetermined') {
+            access.setDesc('Waiting for you to allow Reminders access.');
+            run(access, 'Allow access', () => client.requestAccess(), true);
+        } else {
+            access.setDesc('Reminders access is turned off for the helper. Turn on "Tasks Things View Helper" under Privacy & Security → Reminders.');
+            run(access, 'Open Privacy Settings', () => client.openPrivacySettings(), true);
         }
 
         if (!client.ready || !client.lists.length) return;
@@ -523,6 +564,67 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             if (list.color) dot.style.setProperty('--ttv-list-color', list.color);
             setting.nameEl.prepend(dot);
             if (list.source) setting.setDesc(list.source);
+        }
+    }
+
+    private renderCalendarOptions(el: HTMLElement, run: (target: Setting, label: string, action: () => Promise<unknown> | void, cta?: boolean) => void): void {
+        const s = this.plugin.settings;
+        const client = this.plugin.reminders;
+        const status = client.status;
+        new Setting(el).setName('Calendar events').setHeading();
+        const access = new Setting(el).setName('Access');
+        if (!client.supportsCalendar) {
+            access.setDesc('The installed helper is too old to read calendars. Update it to version ' + this.plugin.manifest.version + '.');
+            run(access, 'Update helper', () => client.install(), true);
+            return;
+        }
+        if (status.calendarAccess === 'granted') {
+            access.setDesc(`Allowed. ${client.calendars.length} calendar${client.calendars.length === 1 ? '' : 's'}, the same ones the Calendar app shows.`);
+        } else if (status.calendarAccess === 'notDetermined') {
+            access.setDesc('Waiting for you to allow Calendar access.');
+            run(access, 'Allow access', () => client.requestCalendarAccess(), true);
+            return;
+        } else {
+            access.setDesc('Calendar access is turned off for the helper. Turn on "Tasks Things View Helper" under Privacy & Security → Calendars.');
+            run(access, 'Open Privacy Settings', () => client.openPrivacySettings('calendars'), true);
+            return;
+        }
+
+        const toggle = (name: string, desc: string, key: 'calendarInToday' | 'calendarInUpcoming' | 'calendarShowLocation' | 'calendarShowLinks' | 'calendarShowDeclined') =>
+            new Setting(el)
+                .setName(name)
+                .setDesc(desc)
+                .addToggle((t) =>
+                    t.setValue(s[key]).onChange(async (v) => {
+                        s[key] = v;
+                        await this.plugin.saveSettings();
+                    }),
+                );
+        toggle('In Today', 'A box with today\'s events above the tasks.', 'calendarInToday');
+        toggle('In Upcoming', "Each of the next 7 days starts with that day's events.", 'calendarInUpcoming');
+        toggle('Location', "Show an event's location under its title.", 'calendarShowLocation');
+        toggle('Meeting links', 'Show a Join link for Zoom, Google Meet, Teams, Webex and FaceTime meetings.', 'calendarShowLinks');
+        toggle('Declined and cancelled events', 'Show events you declined or that were cancelled (struck through).', 'calendarShowDeclined');
+
+        new Setting(el).setName('Calendars to show').setDesc('Holiday calendars start out hidden.');
+        let source: string | null = null;
+        for (const cal of client.calendars) {
+            if (cal.source !== source) {
+                source = cal.source;
+                el.createDiv({ cls: 'ttv-settings-source', text: source || 'Other' });
+            }
+            const setting = new Setting(el).setName(cal.title).addToggle((t) =>
+                t.setValue(isCalendarShown(cal, s.calendarOverrides)).onChange(async (show) => {
+                    // Store only differences from the default, so new calendars follow it.
+                    if (show === !cal.isHoliday) delete s.calendarOverrides[cal.id];
+                    else s.calendarOverrides[cal.id] = show;
+                    await this.plugin.saveSettings();
+                }),
+            );
+            setting.settingEl.addClass('ttv-settings-list');
+            const dot = createSpan({ cls: 'ttv-list-dot' });
+            if (cal.color) dot.style.setProperty('--ttv-list-color', cal.color);
+            setting.nameEl.prepend(dot);
         }
     }
 }

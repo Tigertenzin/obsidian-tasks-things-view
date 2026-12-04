@@ -13,15 +13,18 @@ A clean, Things/Todoist-style sidebar for tasks managed by the
 
 - **Apple Reminders** (macOS only, optional): your reminders appear in the same views, labelled with their list (for example *Reminders · Chores*). Complete them with the circle; click one to edit its title, notes, list, due date and time, or priority; right-click to open it in Reminders, delete it, or **move it to your notes**: it becomes a task in your inbox or daily note (wherever new tasks go), keeping its priority, due date and repeat rule, with its time and notes on indented lines, and the reminder is then marked completed or deleted (a setting; repeating reminders are always deleted, since the repeat moves with the task). **+** can add a reminder too. Changes made on your iPhone or in the Reminders app show up within a second or two. On iOS, Windows and Linux reminders are simply left out.
 
+- **Calendar events** (macOS only, optional, read-only): like Things, Today starts with a box of today's events and each of Upcoming's next 7 days starts with that day's events: time, title and calendar colour, plus location and a **Join** link for Zoom, Meet, Teams, Webex and FaceTime meetings. Click an event to open it in Calendar. Events come from every calendar the Calendar app shows (iCloud, Google, Exchange…); pick which ones in settings. Holiday calendars and declined or cancelled events are hidden by default.
+
 Requires **Tasks 8.7.0+** (for its `queryTasks` API) and Obsidian 1.13.1+.
 
-## Apple Reminders
+## Apple Reminders and Calendar
 
-Obsidian isn't allowed to read Reminders itself, so a small helper app does it: **Tasks Things View Helper**.
-Turn on **Show Apple Reminders** in the plugin settings and click **Download and install**. The plugin downloads the
+Obsidian isn't allowed to read Reminders or Calendar itself, so a small helper app does it: **Tasks Things View Helper**.
+Turn on **Show Apple Reminders** and/or **Show calendar events** in the plugin settings and click **Download and install**. The plugin downloads the
 helper from the GitHub release for its version, checks that it is signed with this project's certificate, and puts it in
-`~/Library/Application Support/TasksThingsView/`. The first time it runs, macOS asks whether it may access your
-reminders.
+`~/Library/Application Support/TasksThingsView/`. macOS asks once whether it may access your reminders, and once for your
+calendars (only if you turn calendar events on). Calendar events are only ever read; the helper sees exactly the
+calendars the Calendar app shows, as current as the Calendar app's own sync.
 
 - It uses only Apple's public Reminders framework (EventKit). Reminders stays the only copy of your reminders: nothing
   is written into your vault, so there is nothing to sync or merge.
