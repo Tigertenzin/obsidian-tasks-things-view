@@ -24,6 +24,10 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Shows your calendar events in the Tasks Things View sidebar in Obsidian. Events are only read, never changed.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Shows your calendar events in the Tasks Things View sidebar in Obsidian. Events are only read, never changed.</string>
     <key>NSRemindersUsageDescription</key>
     <string>Shows your reminders in the Tasks Things View sidebar in Obsidian, and saves the changes you make there.</string>
     <key>NSRemindersFullAccessUsageDescription</key>

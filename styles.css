@@ -310,3 +310,101 @@
     gap: 8px;
 }
 .ttv-group-dot { width: 7px; height: 7px; margin: 0 3px 0 1px; }
+
+/* ---------- Calendar events ----------
+   Like Things: a quiet grey box, one line per event, the start time in the
+   calendar's colour and the title muted. All-day events get a small pill. */
+.ttv-events {
+    margin: 2px 8px 10px;
+    padding: 6px 10px;
+    border-radius: var(--ttv-radius);
+    background: var(--background-secondary-alt, var(--background-secondary));
+    line-height: 1.45;
+}
+.ttv-events-day { margin: 4px 8px 6px; }
+.ttv-group.is-collapsed .ttv-events { display: none; }
+.ttv-event {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    color: var(--ttv-muted);
+    cursor: pointer;
+    border-radius: 4px;
+}
+.ttv-event:hover .ttv-event-title { color: var(--text-normal); }
+.ttv-event-time {
+    flex-shrink: 0;
+    color: var(--ttv-list-color, var(--interactive-accent));
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.ttv-event-pill {
+    flex-shrink: 0;
+    align-self: center;
+    width: 4px;
+    height: 0.95em;
+    border-radius: 2px;
+    background: var(--ttv-list-color, var(--interactive-accent));
+}
+.ttv-event-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ttv-event-location {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ttv-faint);
+    font-size: var(--font-ui-smaller);
+}
+.ttv-event-location::before { content: '· '; }
+.ttv-event-join {
+    flex-shrink: 0;
+    align-self: center;
+    display: inline-flex;
+    color: var(--ttv-accent);
+    opacity: 0.8;
+}
+.ttv-event-join:hover { opacity: 1; }
+.ttv-event-join svg { width: 14px; height: 14px; }
+.ttv-event.is-past { opacity: 0.45; }
+.ttv-event.is-declined .ttv-event-title { text-decoration: line-through; }
+.ttv-settings-source {
+    margin: 14px 0 2px;
+    font-size: var(--font-ui-smaller);
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+/* ---------- Settings tabs ---------- */
+.ttv-settings-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--background-modifier-border);
+    flex-wrap: wrap;
+}
+.ttv-settings-tabs .ttv-settings-tab {
+    padding: 4px 12px;
+    border-radius: var(--radius-s, 6px);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+.ttv-settings-tabs .ttv-settings-tab:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.ttv-settings-tabs .ttv-settings-tab.is-active {
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+.ttv-settings-intro {
+    margin-bottom: 8px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}

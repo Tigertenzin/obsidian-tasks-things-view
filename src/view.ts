@@ -2,7 +2,8 @@ import { ItemView, Menu, moment, Notice, setIcon, setTooltip, TFile, WorkspaceLe
 import type ThingsViewPlugin from './main';
 import type { TaskItem } from './tasksAdapter';
 import { reminderFilterFor, type ViewConfig } from './settings';
-import { displayTitle, groupTasks, isOverdue, shortDateLabel, sourceName, visibleTags } from './grouping';
+import { dateBucket, displayTitle, groupTasks, isOverdue, shortDateLabel, sourceName, visibleTags } from './grouping';
+import { displayLocation, EVENT_DAYS, eventsByDay, isPast, meetingLink, timePattern, visibleEvents, type DayEvent } from './calendar';
 import { filterReminders, mergeReminderTasks, reminderToTask, type ReminderFilter } from './reminders';
 import { ICON_ID } from './icon';
 
@@ -84,15 +85,28 @@ export class ThingsView extends ItemView {
         const filter = this.reminderFilter(view);
         const tasks = mergeReminderTasks(result.tasks, this.reminderTasks(filter), filter);
 
+        const today = moment();
+        const events = this.eventDays(view, today);
+        const eventsIn = events.size ? (view.id === 'today' ? 'box' : 'days') : null;
+
         this.renderHeader(view, tasks.length);
-        this.renderRemindersNotice(filter);
-        if (!tasks.length) {
-            this.renderMessage(view.id === 'today' ? 'sun' : 'check-circle-2', 'Nothing here.');
+        this.renderHelperNotice(filter !== 'none', this.wantsEvents(view));
+        // Today: a box of today's events above everything, like Things.
+        const todayEvents = events.get(today.format('YYYY-MM-DD'));
+        if (eventsIn === 'box' && todayEvents) this.renderEvents(this.bodyEl, todayEvents, 'ttv-events-today');
+        if (!tasks.length && !(eventsIn === 'days')) {
+            if (!(eventsIn === 'box' && todayEvents)) this.renderMessage(view.id === 'today' ? 'sun' : 'check-circle-2', 'Nothing here.');
             return;
         }
 
-        const today = moment();
-        for (const group of groupTasks(tasks, view.groupBy, today)) {
+        // Upcoming: each of the next 7 days gets its events, even without tasks.
+        const dayOfGroup = new Map<string, string>();
+        if (eventsIn === 'days') {
+            for (const day of events.keys()) dayOfGroup.set(dateBucket(moment(day, 'YYYY-MM-DD'), today).key, day);
+        }
+        const extraDays = [...dayOfGroup.values()].map((d) => moment(d, 'YYYY-MM-DD'));
+
+        for (const group of groupTasks(tasks, view.groupBy, today, extraDays)) {
             const groupEl = this.bodyEl.createDiv({ cls: 'ttv-group' });
             const collapseKey = `${view.id}::${group.key}`;
             if (group.title) {
@@ -107,7 +121,7 @@ export class ThingsView extends ItemView {
                     if (listColor) dot.style.setProperty('--ttv-list-color', listColor);
                 }
                 head.createSpan({ cls: 'ttv-group-title', text: group.title });
-                head.createSpan({ cls: 'ttv-group-count', text: String(group.tasks.length) });
+                head.createSpan({ cls: 'ttv-group-count', text: group.tasks.length ? String(group.tasks.length) : '' });
                 groupEl.toggleClass('is-collapsed', isCollapsed);
                 head.addEventListener('click', () => {
                     if (this.collapsed.has(collapseKey)) this.collapsed.delete(collapseKey);
@@ -115,6 +129,9 @@ export class ThingsView extends ItemView {
                     groupEl.toggleClass('is-collapsed', this.collapsed.has(collapseKey));
                 });
             }
+            const day = dayOfGroup.get(group.key);
+            const dayEvents = day ? events.get(day) : undefined;
+            if (dayEvents) this.renderEvents(groupEl, dayEvents, 'ttv-events-day');
             const list = groupEl.createDiv({ cls: 'ttv-group-tasks markdown-rendered' });
             for (const task of group.tasks) this.renderTask(list, task, view, today);
         }
@@ -135,24 +152,90 @@ export class ThingsView extends ItemView {
         );
     }
 
-    /** A one-line note when this view should show reminders but can't. */
-    private renderRemindersNotice(filter: ReminderFilter): void {
-        if (filter === 'none') return;
+    /** Whether this view shows calendar events (Today's box, or Upcoming's days). */
+    private wantsEvents(view: ViewConfig): boolean {
+        const s = this.plugin.settings;
+        if (!this.plugin.calendarActive) return false;
+        if (view.id === 'today') return s.calendarInToday;
+        return view.id === 'upcoming' && s.calendarInUpcoming && (view.groupBy === 'dueDate' || view.groupBy === 'date');
+    }
+
+    /** The view's events by day (YYYY-MM-DD), filtered by the calendar settings. */
+    private eventDays(view: ViewConfig, today: moment.Moment): Map<string, DayEvent[]> {
         const client = this.plugin.reminders;
-        const { state, access } = client.status;
+        if (!this.wantsEvents(view) || !client.calendarReady) return new Map();
+        const s = this.plugin.settings;
+        const shown = visibleEvents(client.events, client.calendars, { calendarOverrides: s.calendarOverrides, showDeclined: s.calendarShowDeclined });
+        return eventsByDay(
+            shown,
+            today,
+            (input, format, strict) => moment(input, format, strict),
+            view.id === 'today' ? 1 : EVENT_DAYS,
+            s.calendarTimeFormat,
+        );
+    }
+
+    /** Things-style: a quiet box, one line per event, the start time in the calendar's colour. */
+    private renderEvents(parent: HTMLElement, days: DayEvent[], cls: string): void {
+        const s = this.plugin.settings;
+        const now = moment();
+        const box = parent.createDiv({ cls: `ttv-events ${cls}` });
+        for (const day of days) {
+            const event = day.event;
+            const row = box.createDiv({ cls: 'ttv-event' });
+            if (event.color) row.style.setProperty('--ttv-list-color', event.color);
+            if (isPast(day, now)) row.addClass('is-past');
+            if (event.declined || event.canceled) row.addClass('is-declined');
+            if (day.allDayLike) row.createSpan({ cls: 'ttv-event-pill' });
+            else row.createSpan({ cls: 'ttv-event-time', text: day.timeLabel });
+            row.createSpan({ cls: 'ttv-event-title', text: event.title || '(untitled event)' });
+
+            const location = s.calendarShowLocation ? displayLocation(event) : null;
+            if (location) row.createSpan({ cls: 'ttv-event-location', text: location });
+            const link = s.calendarShowLinks ? meetingLink(event) : null;
+            if (link) {
+                const join = row.createEl('a', { cls: 'ttv-event-join', href: link, attr: { 'aria-label': 'Join meeting' } });
+                setIcon(join, 'video');
+                setTooltip(join, `Join: ${link}`);
+                join.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    window.open(link);
+                });
+            }
+
+            const t = timePattern(s.calendarTimeFormat);
+            const range = event.allDay ? 'All day' : `${day.start.format(t)} – ${day.end.format(day.end.isSame(day.start, 'day') ? t : `ddd ${t}`)}`;
+            setTooltip(row, [event.title, `${range} · ${event.calendarTitle}`, displayLocation(event)].filter(Boolean).join('\n'));
+            row.addEventListener('click', () => {
+                void this.plugin.reminders.openEvent(event).catch((e) => this.plugin.notifyError('Could not open the event', e));
+            });
+        }
+    }
+
+    /** A one-line note when this view should show reminders or events but can't. */
+    private renderHelperNotice(wantsReminders: boolean, wantsEvents: boolean): void {
+        if (!wantsReminders && !wantsEvents) return;
+        const client = this.plugin.reminders;
+        const { state, access, calendarAccess } = client.status;
+        const name = wantsReminders && wantsEvents ? 'Reminders and Calendar' : wantsReminders ? 'Apple Reminders' : 'Calendar';
         let text: string | null = null;
-        if (state === 'starting' || state === 'installing') text = 'Connecting to Apple Reminders…';
-        else if (state === 'not-installed') text = 'Apple Reminders: install the helper app in settings.';
-        else if (state === 'stopped') text = 'Apple Reminders: the helper app was quit. Click to start it.';
-        else if (state === 'error') text = `Apple Reminders: ${client.status.message ?? 'not available.'}`;
-        else if (state === 'connected' && access !== 'granted') text = 'Apple Reminders: access not allowed yet. Open settings.';
+        if (state === 'starting' || state === 'installing') text = `Connecting to ${name}…`;
+        else if (state === 'not-installed') text = `${name}: install the helper app in settings.`;
+        else if (state === 'stopped') text = `${name}: the helper app was quit. Click to start it.`;
+        else if (state === 'error') text = `${name}: ${client.status.message ?? 'not available.'}`;
+        else if (state === 'connected' && wantsReminders && access !== 'granted') text = 'Apple Reminders: access not allowed yet. Open settings.';
+        else if (state === 'connected' && wantsEvents && !client.supportsCalendar) text = 'Calendar: update the helper app in settings.';
+        else if (state === 'connected' && wantsEvents && calendarAccess !== 'granted') text = 'Calendar: access not allowed yet. Open settings.';
+        else if (state === 'connected' && wantsReminders && client.status.remindersError) text = `Apple Reminders: ${client.status.remindersError}`;
+        else if (state === 'connected' && wantsEvents && client.status.calendarError) text = `Calendar: ${client.status.calendarError}`;
         if (!text) return;
         const el = this.bodyEl.createDiv({ cls: 'ttv-reminders-notice' });
         setIcon(el.createSpan({ cls: 'ttv-reminders-notice-icon' }), 'bell-off');
         el.createSpan({ text });
         el.addEventListener('click', () => {
             if (state === 'stopped' || state === 'error') {
-                client.start();
+                this.plugin.syncHelper();
                 return;
             }
             // Open this plugin's settings tab.

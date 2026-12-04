@@ -4,6 +4,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Started by the plugin: quits once no Obsidian window has been connected for a while.
     let managed: Bool
     let store = ReminderStore()
+    let calendar = CalendarStore()
     private var server: SocketServer!
     private var statusItem: StatusItemController!
     private var browser: BrowserWindowController?
@@ -38,9 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         store.onChange = { [weak self] in self?.remindersChanged() }
+        calendar.onChange = { [weak self] in self?.remindersChanged() }
         statusItem = StatusItemController(app: self)
 
-        if ReminderStore.access == "notDetermined" {
+        // Started by the plugin, it asks only for what is turned on in Obsidian.
+        if !managed && ReminderStore.access == "notDetermined" {
             store.queue.async { self.store.requestAccess { _ in self.remindersChanged() } }
         }
         // Opened by hand (Finder, Spotlight): show what it can see.
@@ -128,8 +131,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser?.show()
     }
 
-    static func openPrivacySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders") {
+    /// ISO 8601, with or without fractional seconds (JavaScript's toISOString has them).
+    static func parseISO(_ s: String) -> Date? {
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: s) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: s)
+    }
+
+    /// Shows an event in the Calendar app. A repeating event's occurrence is
+    /// addressed by its start time (UTC), the way Calendar's own links do it.
+    static func openEvent(id: String, start: Date?, recurring: Bool) -> Bool {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
+        var path = escaped
+        if recurring, let start {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "UTC")
+            f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+            path = "\(f.string(from: start))/\(escaped)"
+        }
+        var opened = false
+        DispatchQueue.main.sync {
+            if !id.isEmpty, let url = URL(string: "ical://ekevent/\(path)?method=show&options=more") {
+                opened = NSWorkspace.shared.open(url)
+            }
+            if !opened, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+                NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+                opened = true
+            }
+        }
+        return opened
+    }
+
+    static func openPrivacySettings(calendars: Bool = false) {
+        let pane = calendars ? "Privacy_Calendars" : "Privacy_Reminders"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -143,6 +181,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         func reply(_ result: Any) { client.send(["id": id, "ok": true, "result": result]) }
         func fail(_ message: String) { client.send(["id": id, "ok": false, "error": message]) }
+
+        if method == "requestCalendarAccess" {
+            calendar.queue.async {
+                self.calendar.requestAccess { granted in
+                    self.remindersChanged()
+                    reply(["access": CalendarStore.access, "granted": granted])
+                }
+            }
+            return
+        }
+        if ["calendars", "events", "openEvent"].contains(method) {
+            calendar.queue.async {
+                do {
+                    switch method {
+                    case "calendars":
+                        reply(try self.calendar.calendars())
+                    case "events":
+                        // {"start": ISO date-time, "end": ISO date-time}
+                        guard let start = (params["start"] as? String).flatMap(Self.parseISO),
+                              let end = (params["end"] as? String).flatMap(Self.parseISO), end > start else {
+                            throw HelperError("events needs a start and end.")
+                        }
+                        reply(try self.calendar.events(from: start, to: end))
+                    default: // openEvent
+                        let opened = Self.openEvent(id: params["eventId"] as? String ?? "",
+                                                    start: (params["start"] as? String).flatMap(Self.parseISO),
+                                                    recurring: params["recurring"] as? Bool ?? false)
+                        reply(opened)
+                    }
+                } catch let e as HelperError {
+                    fail(e.message)
+                } catch {
+                    fail(error.localizedDescription)
+                }
+            }
+            return
+        }
 
         if method == "requestAccess" {
             store.queue.async {
@@ -162,6 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         "protocol": protocolVersion,
                         "version": Self.version,
                         "access": ReminderStore.access,
+                        "calendarAccess": CalendarStore.access,
+                        "features": ["reminders", "calendar"],
                         "managed": self.managed,
                     ])
                 case "lists":
@@ -185,7 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     reply(true)
                     self.remindersChanged()
                 case "openPrivacySettings":
-                    DispatchQueue.main.async { Self.openPrivacySettings() }
+                    let calendars = params["pane"] as? String == "calendars"
+                    DispatchQueue.main.async { Self.openPrivacySettings(calendars: calendars) }
                     reply(true)
                 case "quit":
                     // Asked by the plugin before it replaces this app with a newer version.

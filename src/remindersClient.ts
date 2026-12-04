@@ -13,13 +13,14 @@
  * Protocol (helper/Sources/SocketServer.swift): JSON objects, one per line,
  * over ~/Library/Application Support/TasksThingsView/helper.sock.
  */
-import { Platform, requestUrl } from 'obsidian';
+import { Platform, requestUrl, type moment } from 'obsidian';
 import type * as Net from 'net';
 import type * as Fs from 'fs';
 import type * as Path from 'path';
 import type * as Os from 'os';
 import type * as ChildProcess from 'child_process';
 import { COMPLETED_DAYS, compareVersions, type Reminder, type ReminderList } from './reminders';
+import { EVENT_DAYS, type CalendarEvent, type CalendarInfo } from './calendar';
 
 /** Bump with helper/Sources/main.swift when the messages change incompatibly. */
 export const HELPER_PROTOCOL = 1;
@@ -46,6 +47,13 @@ export interface HelperStatus {
     state: HelperState;
     /** Reminders permission: granted, notDetermined, denied, restricted, writeOnly. */
     access?: string;
+    /** Calendar permission, same values. */
+    calendarAccess?: string;
+    /** What the running helper can do ("reminders", "calendar"); older helpers send none. */
+    features?: string[];
+    /** The last reminders or calendar read failed (the other one keeps working). */
+    remindersError?: string;
+    calendarError?: string;
     version?: string;
     message?: string;
 }
@@ -58,6 +66,14 @@ export interface ReminderPatch {
     priority?: number;
     completed?: boolean;
     due?: { date: string; time?: string } | null;
+}
+
+interface Hello {
+    protocol: number;
+    version: string;
+    access: string;
+    calendarAccess?: string;
+    features?: string[];
 }
 
 interface Pending {
@@ -80,6 +96,10 @@ export class RemindersClient {
     status: HelperStatus = { state: 'off' };
     reminders: Reminder[] = [];
     lists: ReminderList[] = [];
+    calendars: CalendarInfo[] = [];
+    events: CalendarEvent[] = [];
+    /** What the plugin wants from the helper, from its settings. */
+    wants = { reminders: false, calendar: false };
 
     private socket: Net.Socket | null = null;
     private buffer = '';
@@ -107,6 +127,16 @@ export class RemindersClient {
     /** True when reminders can be shown and edited right now. */
     get ready(): boolean {
         return this.status.state === 'connected' && this.status.access === 'granted';
+    }
+
+    /** The running helper can read calendars (0.5.0 and later). */
+    get supportsCalendar(): boolean {
+        return this.status.features?.includes('calendar') ?? false;
+    }
+
+    /** True when calendar events can be shown right now. */
+    get calendarReady(): boolean {
+        return this.status.state === 'connected' && this.supportsCalendar && this.status.calendarAccess === 'granted';
     }
 
     /** Settings tabs listen while open. */
@@ -154,6 +184,20 @@ export class RemindersClient {
         void this.connect();
     }
 
+    /**
+     * After a setting changed what is wanted: asks for any permission that is
+     * now needed, then reloads.
+     */
+    async connectAgain(): Promise<void> {
+        try {
+            if (this.wants.reminders && this.status.access === 'notDetermined') await this.requestAccess();
+            if (this.wants.calendar && this.supportsCalendar && this.status.calendarAccess === 'notDetermined') await this.requestCalendarAccess();
+            await this.reload();
+        } catch (e) {
+            this.setStatus({ ...this.status, message: errorText(e) });
+        }
+    }
+
     /** Disconnects (the helper then quits by itself). */
     stop(state: HelperState = 'off'): void {
         this.wanted = false;
@@ -163,6 +207,8 @@ export class RemindersClient {
         this.failPending('Disconnected from the Reminders helper.');
         this.reminders = [];
         this.lists = [];
+        this.calendars = [];
+        this.events = [];
         this.setStatus({ state: RemindersClient.supported ? state : 'unsupported' });
     }
 
@@ -190,7 +236,7 @@ export class RemindersClient {
             }
             if (!socket) throw new Error('The Reminders helper did not start.');
             this.attach(socket);
-            const hello = (await this.request('hello')) as { protocol: number; version: string; access: string };
+            const hello = (await this.request('hello')) as Hello;
             if (hello.protocol !== HELPER_PROTOCOL) {
                 this.setStatus({
                     state: 'error',
@@ -200,11 +246,21 @@ export class RemindersClient {
                 return;
             }
             this.retries = 0;
-            this.setStatus({ state: 'connected', access: hello.access, version: hello.version });
-            if (hello.access === 'notDetermined') {
-                // Shows macOS's permission prompt for the helper.
+            this.setStatus({
+                state: 'connected',
+                access: hello.access,
+                calendarAccess: hello.calendarAccess,
+                features: hello.features ?? [],
+                version: hello.version,
+            });
+            // Shows macOS's permission prompts for the helper, for what is turned on.
+            if (this.wants.reminders && hello.access === 'notDetermined') {
                 const r = (await this.request('requestAccess', {}, 180_000)) as { access: string };
                 this.setStatus({ ...this.status, access: r.access });
+            }
+            if (this.wants.calendar && this.supportsCalendar && hello.calendarAccess === 'notDetermined') {
+                const r = (await this.request('requestCalendarAccess', {}, 180_000)) as { access: string };
+                this.setStatus({ ...this.status, calendarAccess: r.access });
             }
             await this.reload();
         } catch (e) {
@@ -328,20 +384,54 @@ export class RemindersClient {
         }, 150);
     }
 
-    /** Re-reads lists and reminders from the helper. */
+    /** Re-reads what is turned on (reminders and/or calendar events) from the helper. */
     async reload(): Promise<void> {
         if (this.status.state !== 'connected') return;
-        const hello = (await this.request('hello')) as { access: string };
-        if (hello.access !== 'granted') {
-            this.reminders = [];
+        const hello = (await this.request('hello')) as Hello;
+        this.status = { ...this.status, access: hello.access, calendarAccess: hello.calendarAccess, features: hello.features ?? [] };
+        const jobs: Promise<void>[] = [];
+
+        if (this.wants.reminders && hello.access === 'granted') {
+            jobs.push(
+                Promise.all([this.request('lists'), this.request('reminders', { completedDays: COMPLETED_DAYS })]).then(
+                    ([lists, reminders]) => {
+                        this.lists = Array.isArray(lists) ? (lists as ReminderList[]) : [];
+                        this.reminders = Array.isArray(reminders) ? (reminders as Reminder[]) : [];
+                        this.status.remindersError = undefined;
+                    },
+                    (e) => {
+                        this.status.remindersError = errorText(e);
+                    },
+                ),
+            );
+        } else {
             this.lists = [];
-            this.setStatus({ ...this.status, access: hello.access });
-            return;
+            this.reminders = [];
         }
-        const [lists, reminders] = await Promise.all([this.request('lists'), this.request('reminders', { completedDays: COMPLETED_DAYS })]);
-        this.lists = Array.isArray(lists) ? (lists as ReminderList[]) : [];
-        this.reminders = Array.isArray(reminders) ? (reminders as Reminder[]) : [];
-        this.status = { ...this.status, access: 'granted' };
+
+        if (this.wants.calendar && this.supportsCalendar && hello.calendarAccess === 'granted') {
+            const start = window.moment().startOf('day');
+            const end = start.clone().add(EVENT_DAYS, 'days');
+            // Plain ISO 8601 in UTC, without milliseconds.
+            const iso = (d: moment.Moment) => d.clone().utc().format('YYYY-MM-DDTHH:mm:ss[Z]');
+            jobs.push(
+                Promise.all([this.request('calendars'), this.request('events', { start: iso(start), end: iso(end) })]).then(
+                    ([calendars, events]) => {
+                        this.calendars = Array.isArray(calendars) ? (calendars as CalendarInfo[]) : [];
+                        this.events = Array.isArray(events) ? (events as CalendarEvent[]) : [];
+                        this.status.calendarError = undefined;
+                    },
+                    (e) => {
+                        this.status.calendarError = errorText(e);
+                    },
+                ),
+            );
+        } else {
+            this.calendars = [];
+            this.events = [];
+        }
+
+        await Promise.all(jobs);
         this.notify();
     }
 
@@ -371,16 +461,27 @@ export class RemindersClient {
         this.notify();
     }
 
+    async requestCalendarAccess(): Promise<void> {
+        const r = (await this.request('requestCalendarAccess', {}, 180_000)) as { access: string };
+        this.setStatus({ ...this.status, calendarAccess: r.access });
+        await this.reload();
+    }
+
+    /** Shows the event in the Calendar app (the right occurrence, for repeating events). */
+    async openEvent(event: CalendarEvent): Promise<void> {
+        await this.request('openEvent', { eventId: event.eventId, start: event.start, recurring: event.recurring });
+    }
+
     async requestAccess(): Promise<void> {
         const r = (await this.request('requestAccess', {}, 180_000)) as { access: string };
         this.setStatus({ ...this.status, access: r.access });
         await this.reload();
     }
 
-    openPrivacySettings(): Promise<unknown> {
+    openPrivacySettings(pane: 'reminders' | 'calendars' = 'reminders'): Promise<unknown> {
         return this.socket
-            ? this.request('openPrivacySettings')
-            : execFile('open', ['x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders']);
+            ? this.request('openPrivacySettings', { pane })
+            : execFile('open', [`x-apple.systempreferences:com.apple.preference.security?Privacy_${pane === 'calendars' ? 'Calendars' : 'Reminders'}`]);
     }
 
     async showHelperWindow(): Promise<void> {
