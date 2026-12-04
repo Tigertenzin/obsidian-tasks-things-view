@@ -42,6 +42,8 @@ jobs:
           security unlock-keychain -p "$keychain_password" "$keychain"
           security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          # codesign only finds identities in keychains on the search list.
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
           # The certificate must be the one the plugin trusts.
           expected="$(grep -o "HELPER_CERT_SHA1 = '[0-9A-F]*'" src/remindersClient.ts | grep -o '[0-9A-F]\{40\}')"
