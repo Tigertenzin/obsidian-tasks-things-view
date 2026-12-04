@@ -101,6 +101,11 @@ export class ThingsView extends ItemView {
                 if (group.tone) head.addClass(`is-${group.tone}`);
                 const chevron = head.createSpan({ cls: 'ttv-group-chevron' });
                 setIcon(chevron, 'chevron-down');
+                const listColor = group.key.startsWith('reminders://list/') ? group.tasks[0]?.reminder?.listColor : undefined;
+                if (listColor !== undefined) {
+                    const dot = head.createSpan({ cls: 'ttv-list-dot ttv-group-dot' });
+                    if (listColor) dot.style.setProperty('--ttv-list-color', listColor);
+                }
                 head.createSpan({ cls: 'ttv-group-title', text: group.title });
                 head.createSpan({ cls: 'ttv-group-count', text: String(group.tasks.length) });
                 groupEl.toggleClass('is-collapsed', isCollapsed);
