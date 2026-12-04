@@ -388,6 +388,15 @@ export class ThingsView extends ItemView {
                 .setIcon(r.completed ? 'circle' : 'circle-check')
                 .onClick(() => void this.plugin.setReminderCompleted(r, !r.completed)),
         );
+        if (!r.completed) {
+            const daily = this.plugin.moveTarget === 'daily';
+            menu.addItem((i) =>
+                i
+                    .setTitle(daily ? "Move to today's daily note" : 'Move to inbox note')
+                    .setIcon('file-input')
+                    .onClick(() => void this.plugin.moveReminderToNote(r)),
+            );
+        }
         menu.addSeparator();
         menu.addItem((i) => i.setTitle('Open in Reminders').setIcon('external-link').onClick(() => void this.plugin.reminders.openInRemindersApp(r)));
         menu.addItem((i) => i.setTitle('Delete reminder').setIcon('trash-2').setWarning(true).onClick(() => void this.plugin.deleteReminder(r)));

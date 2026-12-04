@@ -10,7 +10,7 @@ import type { TaskItem, TasksSettingsSnapshot } from './tasksAdapter';
 import { ICON_ID, registerIcon } from './icon';
 import { RemindersClient } from './remindersClient';
 import { ReminderModal } from './reminderModal';
-import type { Reminder } from './reminders';
+import { reminderToTaskLine, type Reminder } from './reminders';
 
 export default class ThingsViewPlugin extends Plugin {
     settings!: ThingsViewSettings;
@@ -112,6 +112,7 @@ export default class ThingsViewPlugin extends Plugin {
         this.settings = Object.assign({}, DEFAULT_SETTINGS, saved ?? {});
         if (this.settings.addTarget !== 'daily' && this.settings.addTarget !== 'reminders') this.settings.addTarget = 'inbox';
         if (!Array.isArray(this.settings.remindersHiddenLists)) this.settings.remindersHiddenLists = [];
+        if (this.settings.remindersMoveAction !== 'delete') this.settings.remindersMoveAction = 'complete';
         if (!Array.isArray(this.settings.hiddenStatuses)) this.settings.hiddenStatuses = [];
         if (!Array.isArray(this.settings.views) || !this.settings.views.length) {
             this.settings.views = structuredClone(DEFAULT_VIEWS);
@@ -250,20 +251,19 @@ export default class ThingsViewPlugin extends Plugin {
         try {
             const line = await this.tasks.createLine();
             if (!line.trim()) return;
-            const file =
-                where === 'daily'
-                    ? await this.addToDailyNote(line)
-                    : await this.appendToNote(
-                          normalizePath(this.settings.inboxPath || DEFAULT_SETTINGS.inboxPath),
-                          line,
-                          this.settings.inboxHeading,
-                          '',
-                      );
+            const file = await this.addLine(where, line);
             new Notice(`Task added to ${file.basename}`);
             this.requestRefresh(1500);
         } catch (e) {
             new Notice(`Could not add task: ${e instanceof Error ? e.message : String(e)}`);
         }
+    }
+
+    /** Adds task line(s) to the inbox note or today's daily note. */
+    private addLine(where: 'inbox' | 'daily', line: string): Promise<TFile> {
+        return where === 'daily'
+            ? this.addToDailyNote(line)
+            : this.appendToNote(normalizePath(this.settings.inboxPath || DEFAULT_SETTINGS.inboxPath), line, this.settings.inboxHeading, '');
     }
 
     /** Adds the line to today's daily note, creating it from your daily-note template if needed. */
@@ -364,6 +364,40 @@ export default class ThingsViewPlugin extends Plugin {
             this.notifyError('Could not delete the reminder', e);
             return false;
         }
+    }
+
+    /** Where "Move to note" puts a reminder: where new tasks go, or the inbox if that's Reminders itself. */
+    get moveTarget(): 'inbox' | 'daily' {
+        return this.settings.addTarget === 'daily' ? 'daily' : 'inbox';
+    }
+
+    /**
+     * Turns a reminder into a task in the inbox or daily note, then completes or
+     * deletes the reminder (per settings). The note is written first, so a
+     * failure never loses the reminder.
+     */
+    async moveReminderToNote(reminder: Reminder): Promise<void> {
+        const line = reminderToTaskLine(reminder, {
+            taskFormat: this.tasksSettings.taskFormat,
+            globalFilter: this.tasksSettings.globalFilter,
+        });
+        let file: TFile;
+        try {
+            file = await this.addLine(this.moveTarget, line);
+        } catch (e) {
+            this.notifyError('Could not move the reminder', e);
+            return;
+        }
+        // Completing a repeating reminder would only move it to its next date.
+        const remove = this.settings.remindersMoveAction === 'delete' || !!reminder.recurrence;
+        try {
+            if (remove) await this.reminders.delete(reminder.id);
+            else await this.reminders.update(reminder.id, { completed: true });
+            new Notice(`Moved "${reminder.title}" to ${file.basename}`);
+        } catch (e) {
+            this.notifyError(`Added "${reminder.title}" to ${file.basename}, but could not ${remove ? 'delete' : 'complete'} the reminder`, e);
+        }
+        this.requestRefresh(1500);
     }
 
     notifyError(what: string, e: unknown): void {
