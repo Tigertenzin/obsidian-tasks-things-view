@@ -88,12 +88,16 @@ const STATUS_TYPE_LABELS: Record<string, string> = {
     NON_TASK: 'Not a task',
 };
 
+type SettingsTab = 'general' | 'views' | 'reminders' | 'calendar';
+
 export function newViewId(): string {
     return `view-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
 export class ThingsViewSettingTab extends PluginSettingTab {
     private expanded = new Set<string>();
+    /** The open settings tab (kept while Obsidian runs). */
+    private tab: SettingsTab = 'general';
     private remindersEl: HTMLElement | null = null;
     private unsubscribe: (() => void) | null = null;
 
@@ -129,6 +133,38 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             containerEl.createDiv({ cls: 'ttv-settings-warning', text: status.reason });
         }
 
+        const tabs = this.tabs();
+        if (!tabs.some((t) => t.id === this.tab)) this.tab = 'general';
+        const bar = containerEl.createDiv({ cls: 'ttv-settings-tabs' });
+        for (const tab of tabs) {
+            const btn = bar.createEl('button', { cls: 'ttv-settings-tab', text: tab.name });
+            if (tab.id === this.tab) btn.addClass('is-active');
+            btn.addEventListener('click', () => {
+                if (this.tab === tab.id) return;
+                this.tab = tab.id;
+                this.render();
+            });
+        }
+        const body = containerEl.createDiv({ cls: 'ttv-settings-body' });
+        this.remindersEl = null;
+        if (this.tab === 'views') this.renderViews(body);
+        else if (this.tab === 'reminders' || this.tab === 'calendar') {
+            this.remindersEl = body;
+            this.renderReminders();
+        } else this.renderGeneral(body);
+    }
+
+    private tabs(): { id: SettingsTab; name: string }[] {
+        const tabs: { id: SettingsTab; name: string }[] = [
+            { id: 'general', name: 'General' },
+            { id: 'views', name: 'Views' },
+        ];
+        if (RemindersClient.supported) tabs.push({ id: 'reminders', name: 'Reminders' }, { id: 'calendar', name: 'Calendar' });
+        return tabs;
+    }
+
+    private renderGeneral(containerEl: HTMLElement): void {
+        const s = this.plugin.settings;
         new Setting(containerEl).setName('Adding tasks').setHeading();
 
         new Setting(containerEl)
@@ -250,17 +286,10 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                 );
         }
 
-        if (RemindersClient.supported) {
-            new Setting(containerEl)
-                .setName('Apple Reminders and Calendar')
-                .setDesc('Shows your reminders and calendar events alongside your tasks, on this Mac only. A small helper app reads them; it runs while Obsidian is open.')
-                .setHeading();
-            this.remindersEl = containerEl.createDiv({ cls: 'ttv-settings-reminders' });
-            this.renderReminders();
-        } else {
-            this.remindersEl = null;
-        }
+    }
 
+    private renderViews(containerEl: HTMLElement): void {
+        const s = this.plugin.settings;
         new Setting(containerEl)
             .setName('Views')
             .setDesc('Each view is a Tasks query, written exactly like a ```tasks block.')
@@ -430,26 +459,38 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             this.render();
         };
 
-        new Setting(el)
-            .setName('Show Apple Reminders')
-            .setDesc('Today, Upcoming, Anytime and Logbook include matching reminders. Choose per view under Views.')
-            .addToggle((t) =>
-                t.setValue(s.remindersEnabled).onChange(async (v) => {
-                    s.remindersEnabled = v;
-                    if (!v && s.addTarget === 'reminders') s.addTarget = 'inbox';
-                    await changed();
-                }),
-            );
-        new Setting(el)
-            .setName('Show calendar events')
-            .setDesc('Events from the calendars in the Calendar app (iCloud, Google, Exchange…), read-only: a box at the top of Today, and in each of the next 7 days in Upcoming. Click an event to open it in Calendar.')
-            .addToggle((t) =>
-                t.setValue(s.calendarEnabled).onChange(async (v) => {
-                    s.calendarEnabled = v;
-                    await changed();
-                }),
-            );
-        if (!s.remindersEnabled && !s.calendarEnabled) return;
+        const onReminders = this.tab === 'reminders';
+        el.createDiv({
+            cls: 'ttv-settings-intro',
+            text: onReminders
+                ? 'Shows your Apple Reminders alongside your tasks, on this Mac only. A small helper app reads and saves them while Obsidian is open.'
+                : 'Shows events from the calendars in the Calendar app, on this Mac only. A small helper app reads them (never changes them) while Obsidian is open.',
+        });
+        if (onReminders) {
+            new Setting(el)
+                .setName('Show Apple Reminders')
+                .setDesc('Today, Upcoming, Anytime and Logbook include matching reminders. Choose per view under Views.')
+                .addToggle((t) =>
+                    t.setValue(s.remindersEnabled).onChange(async (v) => {
+                        s.remindersEnabled = v;
+                        if (!v && s.addTarget === 'reminders') s.addTarget = 'inbox';
+                        await changed();
+                    }),
+                );
+        } else {
+            new Setting(el)
+                .setName('Show calendar events')
+                .setDesc(
+                    'Events from every calendar the Calendar app shows (iCloud, Google, Exchange…), read-only: a box at the top of Today, and each of the next 7 days in Upcoming. Click an event to open it in Calendar.',
+                )
+                .addToggle((t) =>
+                    t.setValue(s.calendarEnabled).onChange(async (v) => {
+                        s.calendarEnabled = v;
+                        await changed();
+                    }),
+                );
+        }
+        if (!(onReminders ? s.remindersEnabled : s.calendarEnabled)) return;
 
         const status = client.status;
         const row = new Setting(el).setName('Helper app');
@@ -502,15 +543,14 @@ export class ThingsViewSettingTab extends PluginSettingTab {
         }
         if (status.state !== 'connected') return;
 
-        if (s.remindersEnabled) this.renderReminderOptions(el, run);
-        if (s.calendarEnabled) this.renderCalendarOptions(el, run);
+        if (onReminders) this.renderReminderOptions(el, run);
+        else this.renderCalendarOptions(el, run);
     }
 
     private renderReminderOptions(el: HTMLElement, run: (target: Setting, label: string, action: () => Promise<unknown> | void, cta?: boolean) => void): void {
         const s = this.plugin.settings;
         const client = this.plugin.reminders;
         const status = client.status;
-        new Setting(el).setName('Reminders').setHeading();
         const access = new Setting(el).setName('Access');
         if (status.access === 'granted') {
             const open = client.reminders.filter((r) => !r.completed).length;
@@ -573,7 +613,6 @@ export class ThingsViewSettingTab extends PluginSettingTab {
         const s = this.plugin.settings;
         const client = this.plugin.reminders;
         const status = client.status;
-        new Setting(el).setName('Calendar events').setHeading();
         const access = new Setting(el).setName('Access');
         if (!client.supportsCalendar) {
             access.setDesc('The installed helper is too old to read calendars. Update it to version ' + this.plugin.manifest.version + '.');

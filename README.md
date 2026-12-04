@@ -5,6 +5,7 @@ A clean, Things/Todoist-style sidebar for tasks managed by the
 
 - Switchable views (Today, Upcoming, Anytime, Logbook by default), each defined by a normal Tasks query.
 - Default views: **Today** (scheduled or due by today), **Upcoming** (everything with a due date, grouped by due date), **Anytime** (no start or due date) and **Logbook** (your 100 most recently completed tasks, newest first; cancelled tasks left out).
+- Settings in tabs: General, Views, and on a Mac, Reminders and Calendar.
 - Date groups (Overdue, Today, Tomorrow, weekdays, months), or group by note, heading, priority or tag.
 - Click the circle to complete (click again within the delay to undo). Recurring tasks, done dates and custom statuses all go through Tasks itself.
 - Click a task to open its note at that line (Ctrl/Cmd-click for a new tab). Double-click or right-click → **Edit task…** opens Tasks' own edit dialog.

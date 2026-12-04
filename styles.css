@@ -380,3 +380,31 @@
     font-weight: 600;
     color: var(--text-muted);
 }
+
+/* ---------- Settings tabs ---------- */
+.ttv-settings-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--background-modifier-border);
+    flex-wrap: wrap;
+}
+.ttv-settings-tabs .ttv-settings-tab {
+    padding: 4px 12px;
+    border-radius: var(--radius-s, 6px);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+.ttv-settings-tabs .ttv-settings-tab:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.ttv-settings-tabs .ttv-settings-tab.is-active {
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+.ttv-settings-intro {
+    margin-bottom: 8px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
