@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var clientCount = 0
     private var idleTimer: Timer?
     private var changeTimer: DispatchWorkItem?
+    private var accessTimer: Timer?
+    private var lastAccess = (reminders: ReminderStore.access, calendar: CalendarStore.access)
 
     static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -41,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onChange = { [weak self] in self?.remindersChanged() }
         calendar.onChange = { [weak self] in self?.remindersChanged() }
         statusItem = StatusItemController(app: self)
+        // Notice permission changes made anywhere (the dialog, System Settings, tccutil).
+        accessTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.checkAccess() }
 
         // Started by the plugin, it asks only for what is turned on in Obsidian.
         if !managed && ReminderStore.access == "notDetermined" {
@@ -105,6 +109,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: Reminders
+
+    private func checkAccess() {
+        let now = (reminders: ReminderStore.access, calendar: CalendarStore.access)
+        guard now != lastAccess else { return }
+        if now.reminders != lastAccess.reminders { store.queue.async { self.store.accessChanged() } }
+        if now.calendar != lastAccess.calendar { calendar.queue.async { self.calendar.accessChanged() } }
+        lastAccess = now
+        // Obsidian re-reads (and picks up the new access) on "changed".
+        store.queue.async { self.calendar.queue.async { self.remindersChanged() } }
+    }
 
     /// Coalesces bursts of change notifications (one save can send several).
     private func remindersChanged() {

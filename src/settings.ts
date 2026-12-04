@@ -556,8 +556,11 @@ export class ThingsViewSettingTab extends PluginSettingTab {
             const open = client.reminders.filter((r) => !r.completed).length;
             access.setDesc(`Allowed. ${open} open reminder${open === 1 ? '' : 's'} in ${client.lists.length} list${client.lists.length === 1 ? '' : 's'}.`);
         } else if (status.access === 'notDetermined') {
-            access.setDesc('Waiting for you to allow Reminders access.');
+            access.setDesc(
+                'Waiting for Reminders access. Click Allow access, then allow it in the macOS dialog. If no dialog shows, turn on "Tasks Things View Helper" in Privacy Settings → Reminders; this updates by itself within a few seconds.',
+            );
             run(access, 'Allow access', () => client.requestAccess(), true);
+            run(access, 'Open Privacy Settings', () => client.openPrivacySettings('reminders'));
         } else {
             access.setDesc('Reminders access is turned off for the helper. Turn on "Tasks Things View Helper" under Privacy & Security → Reminders.');
             run(access, 'Open Privacy Settings', () => client.openPrivacySettings(), true);
@@ -626,8 +629,11 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                     : `Allowed. ${client.calendars.length} calendar${client.calendars.length === 1 ? '' : 's'}, the same ones the Calendar app shows.`,
             );
         } else if (status.calendarAccess === 'notDetermined') {
-            access.setDesc('Waiting for you to allow Calendar access.');
+            access.setDesc(
+                'Waiting for Calendar access. Click Allow access, then Allow Full Access in the macOS dialog (it may ask twice). If no dialog shows, turn on "Tasks Things View Helper" in Privacy Settings → Calendars; this updates by itself within a few seconds.',
+            );
             run(access, 'Allow access', () => client.requestCalendarAccess(), true);
+            run(access, 'Open Privacy Settings', () => client.openPrivacySettings('calendars'));
             return;
         } else {
             access.setDesc('Calendar access is turned off for the helper. Turn on "Tasks Things View Helper" under Privacy & Security → Calendars.');

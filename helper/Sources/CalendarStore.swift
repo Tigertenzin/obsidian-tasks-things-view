@@ -1,3 +1,4 @@
+import AppKit
 import EventKit
 import Foundation
 
@@ -34,7 +35,11 @@ final class CalendarStore {
 
     static var hasAccess: Bool { access == "granted" }
 
+    /// Shows macOS's permission dialog. The helper runs in the background, so
+    /// it comes to the front first; otherwise the dialog (and the "Allow Full
+    /// Access" confirmation after it) can open behind other windows.
     func requestAccess(_ done: @escaping (Bool) -> Void) {
+        DispatchQueue.main.sync { NSApp.activate(ignoringOtherApps: true) }
         store.requestFullAccessToEvents { [weak self] granted, _ in
             guard let self else { return }
             self.queue.async {
@@ -45,6 +50,13 @@ final class CalendarStore {
                 done(granted)
             }
         }
+    }
+
+    /// After access was granted elsewhere (System Settings): a store created
+    /// before that sees nothing, so start a fresh one.
+    func accessChanged() {
+        store = EKEventStore()
+        observe()
     }
 
     private func requireAccess() throws {
