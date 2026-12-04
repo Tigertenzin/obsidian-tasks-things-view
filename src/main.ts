@@ -140,6 +140,7 @@ export default class ThingsViewPlugin extends Plugin {
         if (this.settings.remindersMoveAction !== 'delete') this.settings.remindersMoveAction = 'complete';
         if (!this.settings.calendarOverrides || typeof this.settings.calendarOverrides !== 'object') this.settings.calendarOverrides = {};
         this.settings.calendarOverrides = { ...this.settings.calendarOverrides };
+        if (this.settings.calendarTimeFormat !== '24h') this.settings.calendarTimeFormat = '12h';
         if (!Array.isArray(this.settings.hiddenStatuses)) this.settings.hiddenStatuses = [];
         if (!Array.isArray(this.settings.views) || !this.settings.views.length) {
             this.settings.views = structuredClone(DEFAULT_VIEWS);

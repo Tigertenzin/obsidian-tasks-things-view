@@ -47,10 +47,15 @@ describe('eventsByDay', () => {
         );
         expect([...days.keys()]).toEqual(['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07']);
         expect(days.get('2026-12-04')!.map((d) => d.event.id)).toEqual(['allday', 'early', 'late']);
-        expect(days.get('2026-12-04')![0].timeLabel).toBe('All day');
-        expect(days.get('2026-12-05')![0].timeLabel).toBe(moment('2026-12-05T18:00').format('LT'));
-        expect(days.get('2026-12-06')![0].timeLabel).toBe('All day');
-        expect(days.get('2026-12-07')![0].timeLabel).toBe(`until ${moment('2026-12-07T12:00').format('LT')}`);
+        expect(days.get('2026-12-04')![0].timeLabel).toBe('');
+        expect(days.get('2026-12-04')![1].timeLabel).toBe('9:00 AM');
+        expect(days.get('2026-12-05')![0].timeLabel).toBe('6:00 PM');
+        expect(days.get('2026-12-06')![0].allDayLike).toBe(true);
+        expect(days.get('2026-12-07')![0].timeLabel).toBe('until 12:00 PM');
+    });
+    it('can use 24-hour times', () => {
+        const days = eventsByDay([ev({ start: iso('2026-12-04T07:05'), end: iso('2026-12-04T08:00') })], today, m, 7, '24h');
+        expect(days.get('2026-12-04')![0].timeLabel).toBe('07:05');
     });
     it('dims finished events but not all-day ones', () => {
         const day = eventsByDay([ev({ start: iso('2026-12-04T06:00'), end: iso('2026-12-04T07:00') })], today, m).get('2026-12-04')![0];

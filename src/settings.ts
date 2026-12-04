@@ -4,7 +4,7 @@ import { GROUP_BY_LABELS, type GroupBy } from './grouping';
 import { DEFAULT_VIEWS, reminderFilterFor, type ViewConfig } from './defaults';
 import { REMINDER_FILTER_LABELS, type ReminderFilter } from './reminders';
 import { RemindersClient } from './remindersClient';
-import { isCalendarShown } from './calendar';
+import { isCalendarShown, type TimeFormat } from './calendar';
 export { DEFAULT_VIEWS, reminderFilterFor, upgradeDefaultQueries, type ViewConfig } from './defaults';
 
 /** Where "New task" puts tasks. */
@@ -45,6 +45,7 @@ export interface ThingsViewSettings {
     calendarShowLocation: boolean;
     calendarShowLinks: boolean;
     calendarShowDeclined: boolean;
+    calendarTimeFormat: TimeFormat;
     /** Calendar id → shown, where it differs from the default (holidays hidden, others shown). */
     calendarOverrides: Record<string, boolean>;
 }
@@ -71,9 +72,10 @@ export const DEFAULT_SETTINGS: ThingsViewSettings = {
     calendarEnabled: false,
     calendarInToday: true,
     calendarInUpcoming: true,
-    calendarShowLocation: true,
+    calendarShowLocation: false,
     calendarShowLinks: true,
     calendarShowDeclined: false,
+    calendarTimeFormat: '12h',
     calendarOverrides: {},
 };
 
@@ -606,8 +608,20 @@ export class ThingsViewSettingTab extends PluginSettingTab {
                 );
         toggle('In Today', 'A box with today\'s events above the tasks.', 'calendarInToday');
         toggle('In Upcoming', "Each of the next 7 days starts with that day's events.", 'calendarInUpcoming');
-        toggle('Location', "Show an event's location under its title.", 'calendarShowLocation');
-        toggle('Meeting links', 'Show a Join link for Zoom, Google Meet, Teams, Webex and FaceTime meetings.', 'calendarShowLinks');
+        new Setting(el)
+            .setName('Time format')
+            .addDropdown((d) =>
+                d
+                    .addOption('12h', '12-hour (7:00 AM)')
+                    .addOption('24h', '24-hour (07:00)')
+                    .setValue(s.calendarTimeFormat)
+                    .onChange(async (v) => {
+                        s.calendarTimeFormat = v === '24h' ? '24h' : '12h';
+                        await this.plugin.saveSettings();
+                    }),
+            );
+        toggle('Location', "Show an event's location after its title.", 'calendarShowLocation');
+        toggle('Meeting links', 'Show a video icon that joins Zoom, Google Meet, Teams, Webex and FaceTime meetings.', 'calendarShowLinks');
         toggle('Declined and cancelled events', 'Show events you declined or that were cancelled (struck through).', 'calendarShowDeclined');
 
         new Setting(el).setName('Calendars to show').setDesc('Holiday calendars start out hidden.');

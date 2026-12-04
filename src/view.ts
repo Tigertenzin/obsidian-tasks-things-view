@@ -3,7 +3,7 @@ import type ThingsViewPlugin from './main';
 import type { TaskItem } from './tasksAdapter';
 import { reminderFilterFor, type ViewConfig } from './settings';
 import { dateBucket, displayTitle, groupTasks, isOverdue, shortDateLabel, sourceName, visibleTags } from './grouping';
-import { displayLocation, EVENT_DAYS, eventsByDay, isPast, meetingLink, visibleEvents, type DayEvent } from './calendar';
+import { displayLocation, EVENT_DAYS, eventsByDay, isPast, meetingLink, timePattern, visibleEvents, type DayEvent } from './calendar';
 import { filterReminders, mergeReminderTasks, reminderToTask, type ReminderFilter } from './reminders';
 import { ICON_ID } from './icon';
 
@@ -166,9 +166,16 @@ export class ThingsView extends ItemView {
         if (!this.wantsEvents(view) || !client.calendarReady) return new Map();
         const s = this.plugin.settings;
         const shown = visibleEvents(client.events, client.calendars, { calendarOverrides: s.calendarOverrides, showDeclined: s.calendarShowDeclined });
-        return eventsByDay(shown, today, (input, format, strict) => moment(input, format, strict), view.id === 'today' ? 1 : EVENT_DAYS);
+        return eventsByDay(
+            shown,
+            today,
+            (input, format, strict) => moment(input, format, strict),
+            view.id === 'today' ? 1 : EVENT_DAYS,
+            s.calendarTimeFormat,
+        );
     }
 
+    /** Things-style: a quiet box, one line per event, the start time in the calendar's colour. */
     private renderEvents(parent: HTMLElement, days: DayEvent[], cls: string): void {
         const s = this.plugin.settings;
         const now = moment();
@@ -176,37 +183,30 @@ export class ThingsView extends ItemView {
         for (const day of days) {
             const event = day.event;
             const row = box.createDiv({ cls: 'ttv-event' });
+            if (event.color) row.style.setProperty('--ttv-list-color', event.color);
             if (isPast(day, now)) row.addClass('is-past');
             if (event.declined || event.canceled) row.addClass('is-declined');
-            row.createDiv({ cls: 'ttv-event-time', text: day.timeLabel });
-            const bar = row.createDiv({ cls: 'ttv-event-bar' });
-            if (event.color) bar.style.setProperty('--ttv-list-color', event.color);
-            const body = row.createDiv({ cls: 'ttv-event-body' });
-            body.createDiv({ cls: 'ttv-event-title', text: event.title || '(untitled event)' });
+            if (day.allDayLike) row.createSpan({ cls: 'ttv-event-pill' });
+            else row.createSpan({ cls: 'ttv-event-time', text: day.timeLabel });
+            row.createSpan({ cls: 'ttv-event-title', text: event.title || '(untitled event)' });
 
             const location = s.calendarShowLocation ? displayLocation(event) : null;
+            if (location) row.createSpan({ cls: 'ttv-event-location', text: location });
             const link = s.calendarShowLinks ? meetingLink(event) : null;
-            if (location || link) {
-                const meta = body.createDiv({ cls: 'ttv-meta' });
-                if (link) {
-                    const join = meta.createEl('a', { cls: 'ttv-chip ttv-event-join', href: link });
-                    setIcon(join.createSpan({ cls: 'ttv-chip-glyph' }), 'video');
-                    join.createSpan({ text: 'Join' });
-                    setTooltip(join, link);
-                    join.addEventListener('click', (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        window.open(link);
-                    });
-                }
-                if (location) {
-                    const loc = meta.createSpan({ cls: 'ttv-chip ttv-chip-note' });
-                    setIcon(loc.createSpan({ cls: 'ttv-chip-glyph' }), 'map-pin');
-                    loc.createSpan({ text: location });
-                }
+            if (link) {
+                const join = row.createEl('a', { cls: 'ttv-event-join', href: link, attr: { 'aria-label': 'Join meeting' } });
+                setIcon(join, 'video');
+                setTooltip(join, `Join: ${link}`);
+                join.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    window.open(link);
+                });
             }
-            const range = event.allDay ? 'All day' : `${day.start.format('LT')} – ${day.end.format(day.end.isSame(day.start, 'day') ? 'LT' : 'ddd LT')}`;
-            setTooltip(row, `${event.calendarTitle} · ${range}`);
+
+            const t = timePattern(s.calendarTimeFormat);
+            const range = event.allDay ? 'All day' : `${day.start.format(t)} – ${day.end.format(day.end.isSame(day.start, 'day') ? t : `ddd ${t}`)}`;
+            setTooltip(row, [event.title, `${range} · ${event.calendarTitle}`, displayLocation(event)].filter(Boolean).join('\n'));
             row.addEventListener('click', () => {
                 void this.plugin.reminders.openEvent(event).catch((e) => this.plugin.notifyError('Could not open the event', e));
             });

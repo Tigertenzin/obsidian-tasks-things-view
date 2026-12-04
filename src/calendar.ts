@@ -11,6 +11,13 @@ type MomentFn = (input?: string, format?: string, strict?: boolean) => Moment;
 /** Days of events fetched and shown, starting today (Upcoming shows no later events). */
 export const EVENT_DAYS = 7;
 
+export type TimeFormat = '12h' | '24h';
+
+/** moment format for event times: "7:00 AM" or "07:00". */
+export function timePattern(format: TimeFormat): string {
+    return format === '24h' ? 'HH:mm' : 'h:mm A';
+}
+
 /** A calendar as the helper sends it (helper/Sources/CalendarStore.swift). */
 export interface CalendarInfo {
     id: string;
@@ -62,7 +69,7 @@ export function visibleEvents(events: readonly CalendarEvent[], calendars: reado
 /** An event as it appears on one day. */
 export interface DayEvent {
     event: CalendarEvent;
-    /** "All day", "9:00 AM", or "until 3:00 PM" for the last day of a multi-day event. */
+    /** "" for all-day, "9:00 AM" / "09:00", or "until 3:00 PM" for the last day of a multi-day event. */
     timeLabel: string;
     allDayLike: boolean;
     start: Moment;
@@ -73,7 +80,14 @@ export interface DayEvent {
  * Events for each of the next EVENT_DAYS days, keyed YYYY-MM-DD. A multi-day
  * event appears on every day it covers. All-day events come first, then by start.
  */
-export function eventsByDay(events: readonly CalendarEvent[], today: Moment, m: MomentFn, days = EVENT_DAYS): Map<string, DayEvent[]> {
+export function eventsByDay(
+    events: readonly CalendarEvent[],
+    today: Moment,
+    m: MomentFn,
+    days = EVENT_DAYS,
+    timeFormat: TimeFormat = '12h',
+): Map<string, DayEvent[]> {
+    const pattern = timePattern(timeFormat);
     const out = new Map<string, DayEvent[]>();
     const first = today.clone().startOf('day');
     for (let i = 0; i < days; i++) {
@@ -92,12 +106,12 @@ export function eventsByDay(events: readonly CalendarEvent[], today: Moment, m: 
             let timeLabel: string;
             let allDayLike = false;
             if (event.allDay || (startedBefore && endsAfter)) {
-                timeLabel = 'All day';
+                timeLabel = '';
                 allDayLike = true;
             } else if (startedBefore) {
-                timeLabel = `until ${end.format('LT')}`;
+                timeLabel = `until ${end.format(pattern)}`;
             } else {
-                timeLabel = start.format('LT');
+                timeLabel = start.format(pattern);
             }
             list.push({ event, timeLabel, allDayLike, start, end });
         }
