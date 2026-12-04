@@ -10,6 +10,12 @@
     --ttv-yellow: var(--color-yellow);
     --ttv-muted: var(--text-muted);
     --ttv-faint: var(--text-faint);
+    /* A tint of the text colour, not a theme background variable: those differ
+       between themes (Primary makes secondary-alt equal to the sidebar), but a
+       light wash of the text colour is darker on light themes and lighter on
+       dark ones in every theme. Override in a snippet if you like. */
+    --ttv-events-bg: color-mix(in srgb, var(--text-normal) 6%, transparent);
+    --ttv-notice-bg: color-mix(in srgb, var(--text-normal) 5%, transparent);
     /* Interface font size, like the file explorer; follows Appearance settings and zoom. */
     font-size: var(--nav-item-size, var(--font-ui-small));
     display: flex;
@@ -283,7 +289,7 @@
     margin: 2px 8px 6px;
     padding: 6px 9px;
     border-radius: 6px;
-    background: var(--background-secondary);
+    background: var(--ttv-notice-bg);
     color: var(--ttv-muted);
     font-size: var(--font-ui-smaller);
     cursor: pointer;
@@ -318,7 +324,7 @@
     margin: 2px 8px 10px;
     padding: 6px 10px;
     border-radius: var(--ttv-radius);
-    background: var(--background-secondary-alt, var(--background-secondary));
+    background: var(--ttv-events-bg);
     line-height: 1.45;
 }
 .ttv-events-day { margin: 4px 8px 6px; }
