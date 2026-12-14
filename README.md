@@ -3,6 +3,12 @@
 A clean, Things/Todoist-style sidebar for tasks managed by the
 [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/window-dark.png"><img src="docs/screenshots/window-light.png" alt="Tasks Things View in the right sidebar, next to a note"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sidebar-today-dark.png"><img src="docs/screenshots/sidebar-today-light.png" alt="The Today view" width="24%"></picture><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sidebar-upcoming-dark.png"><img src="docs/screenshots/sidebar-upcoming-light.png" alt="The Upcoming view" width="24%"></picture><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sidebar-anytime-dark.png"><img src="docs/screenshots/sidebar-anytime-light.png" alt="The Anytime view" width="24%"></picture><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/sidebar-logbook-dark.png"><img src="docs/screenshots/sidebar-logbook-light.png" alt="The Logbook view" width="24%"></picture>
+
+<sub>Screenshots from a demo vault of made-up tasks (Primary theme, Maple Mono). Retake them with <code>scripts/screenshots/take.sh</code>.</sub>
+
 - Switchable views (Today, Upcoming, Anytime, Logbook by default), each defined by a normal Tasks query.
 - Default views: **Today** (scheduled or due by today), **Upcoming** (everything with a due date, grouped by due date), **Anytime** (no start or due date) and **Logbook** (your 100 most recently completed tasks, newest first; cancelled tasks left out).
 - Settings in tabs: General, Views, and on a Mac, Reminders and Calendar.

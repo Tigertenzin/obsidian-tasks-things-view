@@ -1,0 +1,16 @@
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+document.querySelector('.modal-close-button')?.click();
+if (!app.plugins.isEnabled()) await app.plugins.setEnable(true);
+for (const id of ['obsidian-tasks-plugin','obsidian-tasks-things-view']) if (!app.plugins.plugins[id]) await app.plugins.enablePlugin(id);
+document.querySelector('.modal-close-button')?.click();
+require('electron').remote.getCurrentWindow().setSize(1440, 900);
+await wait(500);
+app.commands.executeCommandById('obsidian-tasks-things-view:open');
+await app.workspace.openLinkText('02 - Projects/Website redesign', '', false);
+app.workspace.leftSplit.expand(); app.workspace.rightSplit.expand();
+app.workspace.leftSplit.setSize?.(240); app.workspace.rightSplit.setSize?.(360);
+await wait(800);
+document.querySelectorAll('.nav-folder.is-collapsed > .nav-folder-title').forEach(e => e.click());
+app.workspace.activeEditor?.editor?.blur?.(); document.activeElement?.blur?.();
+await wait(1200);
+return 'ok';

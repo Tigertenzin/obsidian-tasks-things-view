@@ -6,3 +6,6 @@ test-vault/.obsidian/workspace*.json
 .tasks-check/
 .DS_Store
 helper/build/
+scripts/screenshots/work/
+scripts/screenshots/out/
+docs/screenshots/*.webp
